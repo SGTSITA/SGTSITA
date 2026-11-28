@@ -536,7 +536,7 @@
 
                 $('#warningMessage').addClass('d-none'); // Ocultar advertencia
 
-                var fileType = $('#' + event.target.id).data('filetype');
+                var fileType = $(this).data('filetype') || $(event.currentTarget).data('filetype');
 
                 const adjuntarDocs = $('#checkDocumentos').is(':checked');
 

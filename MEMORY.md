@@ -15,13 +15,24 @@ Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
   - Botón condicional "Guardar Todo" en el tab header si ambas grillas tienen cambios; modal SweetAlert estandarizado para prevenir pérdida de datos en `keydown` (F5, Ctrl+R), links `<a>`, consultar/limpiar y navegación atrás (`popstate`).
 - **Spec 028 (Gestión Inteligente y Reasignación de Gastos al Deshacer Planeación — `/planeaciones`):**
   - Detección elemental vs completa: si no hay movimientos bancarios, desprograma directo.
+  - Agregado método `asignacionElemental` en `PlaneacionController` que delega a `PlaneacionService::asignacionElemental` para evitar 500 al programar elemental.
+  - Blindado `DayPilot/helpers/v2/app.js` contra null pointer en `this.content.dataset.path` al no existir elemento `#content`.
   - Terminología en futuro en modal de cancelación: preguntas y opciones conjugadas en tiempo futuro ("¿El operador devolverá...?", "No devolverá...", "¿Qué destino tendrá este combustible?", "Permanecerá en el tanque...").
   - Centrado perfecto del punto blanco (`::after`) en radio buttons marcados/seleccionados (`top: 50%`, `left: 50%`, `transform: translate(-50%, -50%)`, `position: relative !important`).
   - Dinero para viaje a Préstamo: si el operador no devolvió el anticipo, se preserva el movimiento bancario y se crea `Prestamo` a su nombre con póliza contable (`1.1.2.3.001` vs `Bancos`) para amortización en liquidación.
   - Diésel en tanque como precarga: marcado con `es_precarga_combustible = true`, `id_equipo_precarga` y trazabilidad histórica en JSON (`historial_reasignaciones`).
   - Detección y absorción de precarga en nueva planeación (`GET /planeaciones/equipos/{id}/combustible-precargado` y `/resumen-gastos-cancelacion`) tanto en step como en edit sin generar nueva salida bancaria.
+  - Corregido botón "Vista previa" en `/reporteria/cotizaciones/cxc` usando `$(this).data('filetype')` en lugar de `event.target.id`.
+  - Fallback a `img/logo_f.png` en sidebar cuando `$configuracion->logo` está vacío, eliminando HTTP 403 global en `/logo/`. Corregido `buscar.png` a `buscar.webp` en cobranza.
 - **Segregación y Gestión de Comprobaciones en Editar Planeación (`/planeaciones/viajes/editar/{id}`):**
   - Comprobaciones del chofer (`tipo_gasto = 'operador'` o comprobaciones legacy) segregadas de campos editables de planeación; no exigen banco. Botón de eliminación/rechazo (`/cotizaciones/gastos-operador/eliminar`) sincronizado con `gastos`, `viaticos_operadores` y `gastos_operadores`. Sueldo y Dinero de viaje excluidos de esta tabla. Acceso flexibilizado para empresa asignada o cliente.
+- **Preservación y SoftDeletes de Viáticos del Operador (`viaticos_operadores`):**
+  - Creada migración `2026_11_28_160000_add_deleted_at_to_viaticos_operadores_table.php` incorporando `deleted_at` (`softDeletes`).
+  - Habilitado trait `SoftDeletes` en modelo `ViaticosOperador` para que eliminaciones individuales (tanto en Liquidaciones como en Planeación al rechazar/eliminar comprobaciones) sean lógicas y recuperables.
+  - Subconsultas directas (`DB::table('viaticos_operadores as vo')`) en `LiquidacionesService` protegidas con `->whereNull('vo.deleted_at')`.
+  - En `ReporteriaService::reporteUtilidad` (Reporte de Resultados y Utilidad), se blindaron las consultas de gastos (`gastosExtra`, `gastosOperador`, `gastosUnidad`, `getGastosGeneralesPeriodo`) agregando filtro estricto `where('estatus', '!=', 'cancelado')` y exclusión de registros soft-deleted para que los gastos cancelados o viáticos eliminados no afecten la utilidad neta.
+  - En `Asignaciones`, se configuró la relación `Justificaciones()` con alias para garantizar exclusión automática de viáticos borrados.
+  - En `LiquidacionesService::deleteHistorialPago`, se removió el borrado de `ViaticosOperador` y el `forceDelete()` de `Gasto`, reintegrando el total pagado al saldo restante del operador (`restante_pago_operador += total_pagado`). Al reliquidar, los viáticos se mantienen disponibles sin recapturar.
 - Formato Seguro de Fechas en Vista Previa de Liquidaciones (`/liquidaciones/show/{id}`):
   - En `LiquidacionesService::getVistaPreviaLiqu`, se formatea explícitamente `fecha_entrega_monto` (`dinero_viaje`) y `fecha_prestamo` (`prestamosadelantosDetalles`) con `Carbon::setTimezone('America/Mexico_City')->format('d-m-Y')` evitando que la serialización Eloquent de casts `date` devuelva marcas de tiempo UTC en formato ISO (`YYYY-MM-DDTHH:mm:ss.000000Z`). Frontend `liquidar-viajes.js` cuenta además con parser defensivo `formatearFechaSgt`.
 - **Formato Unificado de Mensaje WhatsApp al Planear y en Modal Info Viaje (`/planeaciones`):**

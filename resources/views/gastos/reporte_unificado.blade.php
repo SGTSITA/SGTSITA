@@ -72,7 +72,7 @@
                                 </div>
 
                                 <!-- Botón Actualizar -->
-                                <div class="col-lg-3 col-md-12 col-sm-12 d-flex justify-content-lg-end justify-content-between align-items-center gap-2 flex-wrap">
+                                <div class="col-lg-3 col-md-12 col-sm-12 d-flex justify-content-lg-end justify-content-start align-items-center gap-2 flex-wrap mt-2 mt-lg-0">
                                     <button type="button" class="btn btn-sm btn-dark mb-0" id="btnActualizarReporte">
                                         <i class="fa fa-sync-alt me-1"></i> Actualizar
                                     </button>

@@ -80,16 +80,16 @@
                 @cannot('Proveedor Autonomo 11am')
                     <div class="card multisteps-form__panel p-3 border-radius-xl bg-white" data-animation="FadeIn">
                         <div class="row align-items-center">
-                            <div class="col-1 text-start">
+                            <div class="col-auto text-start">
                                 <button class="btn bg-gradient-info btn-sm mb-0 js-btn-prev" type="button">
                                     <i class="fa fa-arrow-left"></i>
                                     Anterior
                                 </button>
                             </div>
 
-                            <div class="col-4">
-                                <h5 class="font-weight-normal">¿Cuál medio utilizará para el envío contenedor?</h5>
-                                <p>Indique como se realizará el viaje</p>
+                            <div class="col">
+                                <h5 class="font-weight-normal mb-0">¿Cuál medio utilizará para el envío contenedor?</h5>
+                                <p class="mb-0 text-xs">Indique como se realizará el viaje</p>
                             </div>
 
                             <div class="col-5 text-center">
