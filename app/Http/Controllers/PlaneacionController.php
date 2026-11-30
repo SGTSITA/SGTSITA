@@ -544,6 +544,12 @@ class PlaneacionController extends Controller
         return response()->json($res);
     }
 
+    public function asignacionElemental(Request $request)
+    {
+        $res = $this->planeacionService->asignacionElemental($request->all(), (int) Auth::user()->id_empresa, Auth::user());
+        return response()->json($res);
+    }
+
     public function validarSiEsFull($idContenedor, $numContenedor)
     {
         $esFull = false;

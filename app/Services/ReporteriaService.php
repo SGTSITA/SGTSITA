@@ -40,6 +40,7 @@ class ReporteriaService
             ->where('gasto_imputaciones.imputable_type', \App\Models\Equipo::class)
             ->where('gastos.id_empresa', $idEmpresa)
             ->whereNull('gastos.deleted_at')
+            ->where('gastos.estatus', '!=', 'cancelado')
             ->whereBetween('gasto_imputaciones.fecha_imputacion', [$fechaI->format('Y-m-d'), $fechaF->format('Y-m-d')])
             ->when(!empty($idEquipo), function ($q) use ($idEquipo) {
                 $q->where('gasto_imputaciones.imputable_id', $idEquipo);
@@ -132,13 +133,16 @@ class ReporteriaService
                 $q->where('tipo_vinculo', 'cotizacion')
                   ->where('vinculable_type', Cotizaciones::class)
                   ->where('vinculable_id', $d->id_cotizacion);
-            })->where('tipo_gasto', 'cotizacion')->get();
+            })->where('tipo_gasto', 'cotizacion')
+              ->where('estatus', '!=', 'cancelado')
+              ->get();
 
             $gastosOperador = Gasto::whereHas('vinculos', function ($q) use ($d) {
                 $q->where('tipo_vinculo', 'cotizacion')
                   ->where('vinculable_type', Cotizaciones::class)
                   ->where('vinculable_id', $d->id_cotizacion);
             })->whereIn('tipo_gasto', ['operador', 'viaje'])
+              ->where('estatus', '!=', 'cancelado')
               ->whereDoesntHave('categoria', fn ($cq) => $cq->where('categoria', 'Sueldos de Operadores'))
               ->where(function ($q) {
                   $q->whereNull('origen_legacy')->orWhereNotIn('origen_legacy', [
@@ -244,6 +248,7 @@ class ReporteriaService
         $query = Gasto::with(['categoria', 'pagos', 'equipo', 'vinculos.vinculable'])
             ->join('gasto_imputaciones as gi', 'gastos.id', '=', 'gi.gasto_id')
             ->where('gastos.id_empresa', $idEmpresa)
+            ->where('gastos.estatus', '!=', 'cancelado')
             ->whereIn('gi.tipo_imputacion', ['periodo', 'empresa', 'unidad'])
             ->whereBetween('gi.fecha_imputacion', [$startDate, $endDate])
             ->select('gastos.*', 'gi.monto_imputado as monto_aplicado', 'gi.fecha_imputacion as fecha_aplicada');

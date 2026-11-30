@@ -187,6 +187,7 @@ class LiquidacionesService
 
         $subJustificados = DB::table('viaticos_operadores as vo')
             ->join('docum_cotizacion as dc', 'vo.id_cotizacion', '=', 'dc.id_cotizacion')
+            ->whereNull('vo.deleted_at')
             ->select(
                 'dc.id as id_contenedor',
                 DB::raw('SUM(vo.monto) as total_justificado')
@@ -225,6 +226,7 @@ class LiquidacionesService
 
         $justificaciones = DB::table('viaticos_operadores as vo')
             ->join('docum_cotizacion as dc', 'vo.id_cotizacion', '=', 'dc.id_cotizacion')
+            ->whereNull('vo.deleted_at')
             ->select(
                 'dc.id as id_contenedor',
                 'vo.id',
@@ -900,6 +902,7 @@ class LiquidacionesService
                 }
                 $gastoOp->estatus = 'cancelado';
                 $gastoOp->save();
+                $gastoOp->delete();
             }
 
             $excedenteGasto = Gasto::where('origen_legacy', 'viaticos_operadores_excedente')
@@ -912,6 +915,7 @@ class LiquidacionesService
                 }
                 $excedenteGasto->estatus = 'cancelado';
                 $excedenteGasto->save();
+                $excedenteGasto->delete();
             }
 
             $viatico->delete();
@@ -1369,32 +1373,31 @@ class LiquidacionesService
                 }
             }
 
-            // 2. Regresar saldo a asignaciones y eliminar viáticos/gastos creados por la liquidación
+            // 2. Regresar saldo a asignaciones y desvincular pagos de liquidación preservando viáticos del operador
             $contenedores = LiquidacionContenedor::where('id_liquidacion', $id)->get();
             foreach ($contenedores as $c) {
                 $asignacion = Asignaciones::where('id_contenedor', $c->id_contenedor)->first();
                 if ($asignacion) {
-                    $asignacion->restante_pago_operador = ($asignacion->restante_pago_operador - $c->dinero_justificado) + $c->total_pagado;
-                    if ($asignacion->restante_pago_operador > 0) {
-                        $asignacion->estatus_pagado = 'Pendiente Pago';
-                    }
+                    // Reintegrar el monto total pagado en esta liquidación eliminada sin restar el dinero_justificado,
+                    // preservando las comprobaciones del operador (viáticos) para que estén disponibles al volver a liquidar.
+                    $asignacion->restante_pago_operador = (float) $asignacion->restante_pago_operador + (float) $c->total_pagado;
+                    $asignacion->estatus_pagado = 'Pendiente Pago';
+                    $asignacion->fecha_pago_operador = null;
                     $asignacion->save();
 
-                    $documCotizacion = DocumCotizacion::find($c->id_contenedor);
-                    if ($documCotizacion) {
-                        ViaticosOperador::where('id_cotizacion', $documCotizacion->id_cotizacion)->delete();
-                    }
+                    // Limpiar únicamente los registros de pago de gastos generados por esta liquidación
+                    GastoPago::where('referencia', 'LIQUIDACION_' . $id)->delete();
 
-                    $gastosAsociados = Gasto::whereIn('origen_legacy', ['viaticos_operadores', 'viaticos_operadores_excedente'])
+                    // Si existían gastos de excedente asociados, se regresan a pendiente_pago
+                    $gastosExcedente = Gasto::where('origen_legacy', 'viaticos_operadores_excedente')
                         ->whereHas('vinculos', function ($query) use ($asignacion) {
                             $query->where('tipo_vinculo', 'asignacion')
                                   ->where('vinculable_id', $asignacion->id);
                         })
                         ->get();
 
-                    foreach ($gastosAsociados as $gasto) {
-                        GastoPago::where('gasto_id', $gasto->id)->delete();
-                        $gasto->forceDelete();
+                    foreach ($gastosExcedente as $ge) {
+                        $ge->update(['estatus' => 'pendiente_pago']);
                     }
                 }
             }

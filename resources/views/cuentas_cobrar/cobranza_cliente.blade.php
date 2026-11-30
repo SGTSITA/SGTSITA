@@ -18,7 +18,7 @@
                         <a class="btn btn-sm btn-outline-primary mb-0 me-2"
                             href="{{ route('cobros_pagos.historico') }}?cliente_id={{ $cliente->id }}"
                             style="margin-left: 10px;">
-                            <img class="icon_search" src="{{ asset('img/icon/buscar.png') }}" alt="" width="20px">
+                            <img class="icon_search" src="{{ asset('img/icon/buscar.webp') }}" alt="" width="20px">
                             <i class="fas fa-search" aria-hidden="true"></i>
                             &nbsp;&nbsp;Buscar cobros anteriores
                         </a>

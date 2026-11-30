@@ -4,16 +4,20 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use App\Traits\Auditable;
 
 class ViaticosOperador extends Model
 {
     use HasFactory;
+    use SoftDeletes;
     use Auditable;
     protected $table = "viaticos_operadores";
     protected $appends = ['contenedor'];
 
-      protected $fillable = [
+    protected $dates = ['deleted_at'];
+
+    protected $fillable = [
         'id_cotizacion',
         'descripcion_gasto',
         'monto',
