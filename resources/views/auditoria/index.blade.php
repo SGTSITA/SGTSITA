@@ -19,7 +19,7 @@
                     <p class="text-sm mb-0">Registro de altas, cambios y eliminaciones</p>
 
                     <div class="row mb-3">
-                        <div class="col-md-3">
+                        <div class="col-md-2">
                             <label class="form-label">Empresa</label>
                             <select id="filtroEmpresa" class="form-select">
                                 <option value="">Todas</option>
@@ -29,11 +29,25 @@
                             </select>
                         </div>
                         <div class="col-md-3">
+                            <label class="form-label">Módulo / Entidad</label>
+                            <select id="filtroModulo" class="form-select select2" multiple="multiple" data-placeholder="Todos los módulos">
+                                @if (isset($modulosAgrupados))
+                                    @foreach ($modulosAgrupados as $categoria => $modulos)
+                                        <optgroup label="{{ $categoria }}">
+                                            @foreach ($modulos as $clave => $etiqueta)
+                                                <option value="{{ $clave }}">{{ $etiqueta }}</option>
+                                            @endforeach
+                                        </optgroup>
+                                    @endforeach
+                                @endif
+                            </select>
+                        </div>
+                        <div class="col-md-2">
                             <label class="form-label">Referencia</label>
                             <input type="text" id="contenedor" class="form-control" placeholder="Ej: ABC123">
                         </div>
 
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <label class="form-label">Rango de fechas</label>
                             <input type="text" id="auditoriaRange" class="form-control"
                                 placeholder="Selecciona un rango">
@@ -72,13 +86,23 @@
 
 @push('scripts')
     <script src="https://code.jquery.com/jquery-3.6.4.min.js"></script>
-
+    <script src="{{ asset('assets/vendor/select2/dist/js/select2.min.js') }}"></script>
     <script src="https://cdn.jsdelivr.net/npm/ag-grid-community/dist/ag-grid-community.min.js"></script>
 
     <script>
         let gridApi;
         let fechaInicio = null;
         let fechaFin = null;
+
+        $(document).ready(function() {
+            if ($.fn.select2) {
+                $('#filtroModulo').select2({
+                    placeholder: 'Todos los módulos',
+                    allowClear: true,
+                    width: '100%'
+                });
+            }
+        });
 
         const hoy = moment();
         const hace15Dias = moment().subtract(15, 'days');
@@ -125,6 +149,17 @@
                 params.append('empresa_id', empresaId);
             }
 
+            const modulos = $('#filtroModulo').val();
+            if (modulos) {
+                if (Array.isArray(modulos)) {
+                    modulos.forEach(m => {
+                        if (m) params.append('modulos[]', m);
+                    });
+                } else if (modulos.trim()) {
+                    params.append('modulo', modulos);
+                }
+            }
+
             fetch(`/admin/auditoria-data/inicial?${params}`)
                 .then(r => r.json())
                 .then(resp => {
@@ -152,7 +187,8 @@
             },
             {
                 headerName: 'Modelo',
-                field: 'model'
+                field: 'model',
+                valueGetter: p => p.data.modelo_label || p.data.model
             },
             {
                 headerName: 'ID Modelo',
@@ -268,7 +304,7 @@
         </div>
 
         <div class="col-md-4">
-            <b>Modelo:</b> ${data.modelo} #${data.modelo_id}
+            <b>Modelo:</b> ${data.modelo_label || data.modelo} #${data.modelo_id}
         </div>
 
         <div class="col-md-4">
