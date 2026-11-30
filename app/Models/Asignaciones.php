@@ -94,6 +94,11 @@ class Asignaciones extends Model
         return $this->hasMany(ViaticosOperador::class, 'id_cotizacion', 'id_contenedor');
     }
 
+    public function Justificaciones()
+    {
+        return $this->Justificacion();
+    }
+
     public function movimientosBancarios()
     {
         return $this->morphMany(

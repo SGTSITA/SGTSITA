@@ -284,6 +284,8 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
         Route::patch('empresas/update/{id}', [App\Http\Controllers\EmpresasController::class, 'update'])->name('update.empresas');
 
         // ==================== C L I E N T E S ====================
+        Route::redirect('clients', '/clientes');
+        Route::redirect('clientes/list', '/clientes');
         Route::resource('clientes', ClientController::class);
         Route::post('clientes/get-list', [App\Http\Controllers\ClientController::class,'get_list'])->name('clientes.get');
         Route::post('clientes/create', [App\Http\Controllers\ClientController::class, 'create'])->name('create.clientes');
@@ -297,6 +299,9 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
         Route::get('subclientes/edit/{id}', [App\Http\Controllers\ClientController::class, 'edit_subclientes'])->name('edit_subclientes.clientes');
         Route::patch('subclientes/update/{id}', [App\Http\Controllers\ClientController::class, 'update_subclientes'])->name('update_subclientes.clientes');
         Route::post('clientes/subclientes/create', [App\Http\Controllers\ClientController::class, 'store_subclientes'])->name('store_subclientes.clientes');
+        Route::post('subclientes/edit', [ClientController::class, 'show_edit'])->name('subclientes.show_edit');
+        Route::post('subclientes/update', [ClientController::class, 'update_subclientes'])->name('subclientes.update');
+        Route::post('clientes/update', [ClientController::class, 'update_subclientes'])->name('clientes.update_subcliente');
 
         // ==================== P R O V E E D O R E S ====================
         Route::get('proveedores', [App\Http\Controllers\ProveedorController::class, 'index'])->name('index.proveedores');
@@ -460,6 +465,8 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
             Route::post('viaje/programar-elemental', [App\Http\Controllers\PlaneacionController::class, 'asignacionElemental'])->name('asignacion.elemental.planeaciones');
 
             Route::post('viaje/programa/anular', [App\Http\Controllers\PlaneacionController::class, 'anularPlaneacion'])->name('anular.planeaciones');
+            Route::get('viaje/{idContenedor}/resumen-gastos-cancelacion', [App\Http\Controllers\PlaneacionController::class, 'resumenGastosCancelacion'])->name('planeacion.resumen_gastos_cancelacion');
+            Route::get('equipos/{idEquipo}/combustible-precargado', [App\Http\Controllers\PlaneacionController::class, 'combustiblePrecargadoEquipo'])->name('planeacion.combustible_precargado_equipo');
 
             Route::post('viaje/finalizar', [App\Http\Controllers\PlaneacionController::class, 'finalizarViaje'])->name('finalizar.planeaciones');
             Route::post('cambio/fecha', [App\Http\Controllers\PlaneacionController::class, 'edit_fecha'])->name('asignacion.edit_fecha');
@@ -762,6 +769,32 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
 
                     Route::post('/cuentas-bancarias/transferencia', [App\Http\Controllers\GastosController::class, 'storeTransferenciaBancaria'])
                         ->name('bancos_transferencia');
+
+                    // Reporte Unificado Matriz Pivote
+                    Route::get('/reporte-unificado', [App\Http\Controllers\GastosController::class, 'reporteUnificadoIndex'])
+                        ->name('reporte_unificado');
+                    Route::get('/reporte-unificado/data', [App\Http\Controllers\GastosController::class, 'reporteUnificadoData'])
+                        ->name('reporte_unificado.data');
+                    Route::get('/reporte-unificado/export', [App\Http\Controllers\GastosController::class, 'exportReporteUnificado'])
+                        ->name('reporte_unificado.export');
+
+                    // Administración de Categorías y Subcategorías
+                    Route::get('/catalogos/categorias-conceptos', [App\Http\Controllers\GastosController::class, 'getCatalogosCategoriasConceptos'])
+                        ->name('catalogos.categorias_conceptos');
+                    Route::post('/categorias/store', [App\Http\Controllers\GastosController::class, 'storeCategoria'])
+                        ->name('categorias.store');
+                    Route::put('/categorias/{id}', [App\Http\Controllers\GastosController::class, 'updateCategoria'])
+                        ->name('categorias.update');
+                    Route::post('/conceptos/store', [App\Http\Controllers\GastosController::class, 'storeConcepto'])
+                        ->name('conceptos.store');
+                    Route::put('/conceptos/{id}', [App\Http\Controllers\GastosController::class, 'updateConcepto'])
+                        ->name('conceptos.update');
+
+                    // Reclasificación de Gastos Existentes
+                    Route::post('/reclasificar', [App\Http\Controllers\GastosController::class, 'reclasificarGasto'])
+                        ->name('reclasificar');
+                    Route::post('/reclasificar-multiple', [App\Http\Controllers\GastosController::class, 'reclasificarMultiple'])
+                        ->name('reclasificar_multiple');
         });
 
         Route::get('gastos/generales', [App\Http\Controllers\GastosGeneralesController::class, 'index'])->name('index.gastos_generales');

@@ -18,7 +18,7 @@
                         <a class="btn btn-sm btn-outline-primary mb-0 me-2"
                             href="{{ route('cobros_pagos.historico') }}?cliente_id={{ $cliente->id }}"
                             style="margin-left: 10px;">
-                            <img class="icon_search" src="{{ asset('img/icon/buscar.png') }}" alt="" width="20px">
+                            <img class="icon_search" src="{{ asset('img/icon/buscar.webp') }}" alt="" width="20px">
                             <i class="fas fa-search" aria-hidden="true"></i>
                             &nbsp;&nbsp;Buscar cobros anteriores
                         </a>
@@ -43,10 +43,10 @@
                                     <span class="mb-2 text-md">
                                         Viajes Totales:
                                         <span class="text-dark ms-sm-2 font-weight-bold">
-                                            {{ $cotizacion->total_cotizaciones }}
+                                            {{ $cotizacion?->total_cotizaciones ?? 0 }}
                                         </span>
                                     </span>
-                                    <!--span class="text-xs">Saldo actual: <span class="text-dark ms-sm-2 font-weight-bold">${{ number_format($cotizacion->total_restante, 0, '.', ',') }}</span></span-->
+                                    <!--span class="text-xs">Saldo actual: <span class="text-dark ms-sm-2 font-weight-bold">${{ number_format($cotizacion?->total_restante ?? 0, 0, '.', ',') }}</span></span-->
                                 </div>
                             </li>
                         </ul>

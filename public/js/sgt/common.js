@@ -51,6 +51,16 @@ function validarEmail(email) {
 }
 
 function moneyFormat(moneyValue) {
+    if (moneyValue === null || moneyValue === undefined || moneyValue === "") {
+        moneyValue = 0;
+    }
+    let valStr = String(moneyValue);
+    if (valStr.includes("NaN")) {
+        moneyValue = 0;
+    } else {
+        let clean = typeof moneyValue === "string" ? reverseMoneyFormat(valStr).trim() : moneyValue;
+        moneyValue = parseFloat(clean);
+    }
     let num = parseFloat(moneyValue);
     if (isNaN(num)) {
         num = 0;
@@ -68,7 +78,7 @@ function reverseMoneyFormat(formatValue) {
     if (formatValue === null || formatValue === undefined) {
         return "";
     }
-    var valorLimpio = String(formatValue).replace(/[\$,\s]/g, "");
+    var valorLimpio = String(formatValue).replace(/NaN/gi, "").replace(/[\$,\s]/g, "");
     return valorLimpio;
 }
 
@@ -97,7 +107,7 @@ function formatoConsecutivo(folio, lenFormat = 5) {
 
 function changeTag(tagId, value) {
     var tag = document.querySelector("#" + tagId);
-    tag.textContent = value;
+    if (tag) tag.textContent = value;
 }
 
 function obtenerFechaEnLetra(fecha) {
@@ -136,3 +146,102 @@ function conocerDiaSemanaFecha(fecha) {
     const dia = new Date(fecha).getDay();
     return dias[dia];
 }
+
+// =========================================================================
+// Estrategia ágil de captura de números y moneda en SGT
+// (Limpia al foco si es 0, selecciona todo si es > 0, formatea en blur)
+// =========================================================================
+(function ($) {
+    if (!$ || window._sgtNumericCaptureInitialized) return;
+    window._sgtNumericCaptureInitialized = true;
+
+    let focusSelectTarget = null;
+
+    // 1. Campos de moneda (.moneyformat)
+    $(document).on("focus", ".moneyformat", function (e) {
+        if (this.readOnly || this.disabled) return;
+        if ($(this).hasClass("calculo-cotizacion") || $(this).hasClass("calculo-proveedor")) return;
+
+        var val = this.value;
+        var cleanVal = reverseMoneyFormat(val).trim();
+        var num = parseFloat(cleanVal);
+
+        if (!cleanVal || isNaN(num) || num === 0) {
+            this.value = "";
+            focusSelectTarget = null;
+        } else {
+            this.value = cleanVal;
+            focusSelectTarget = this;
+            setTimeout(() => {
+                if (document.activeElement === this) {
+                    try {
+                        this.select();
+                    } catch (err) {}
+                }
+            }, 10);
+        }
+    });
+
+    $(document).on("blur", ".moneyformat", function (e) {
+        if (this.readOnly || this.disabled) return;
+        if ($(this).hasClass("calculo-cotizacion") || $(this).hasClass("calculo-proveedor")) return;
+
+        focusSelectTarget = null;
+        var cleanVal = reverseMoneyFormat(this.value).trim();
+        var num = parseFloat(cleanVal);
+
+        if (!cleanVal || isNaN(num) || num === 0) {
+            this.value = moneyFormat(0);
+        } else {
+            this.value = moneyFormat(num);
+        }
+    });
+
+    // 2. Campos numéricos y decimales (.numeric-input, type=number, litros, gastos montos)
+    const numericSelectors = ".numeric-input, input[name='gasto_monto[]'], input[name='gasto_litros[]'], #litros_diesel, #litros_urea";
+
+    $(document).on("focus", numericSelectors, function (e) {
+        if (this.readOnly || this.disabled) return;
+
+        var cleanVal = String(this.value || "").trim();
+        var num = parseFloat(cleanVal);
+
+        if (!cleanVal || isNaN(num) || num === 0) {
+            this.value = "";
+            focusSelectTarget = null;
+        } else {
+            focusSelectTarget = this;
+            setTimeout(() => {
+                if (document.activeElement === this) {
+                    try {
+                        this.select();
+                    } catch (err) {}
+                }
+            }, 10);
+        }
+    });
+
+    $(document).on("blur", numericSelectors, function (e) {
+        if (this.readOnly || this.disabled) return;
+        focusSelectTarget = null;
+        var cleanVal = String(this.value || "").trim();
+        var num = parseFloat(cleanVal);
+
+        if (!cleanVal || isNaN(num)) {
+            this.value = "";
+        }
+    });
+
+    // Evitar que el mouseup deseleccione el texto recién enfocado
+    $(document).on("mouseup", ".moneyformat, " + numericSelectors, function (e) {
+        if (this.readOnly || this.disabled) return;
+        if (focusSelectTarget === this) {
+            focusSelectTarget = null;
+            e.preventDefault();
+            try {
+                this.select();
+            } catch (err) {}
+        }
+    });
+})(window.jQuery || $);
+

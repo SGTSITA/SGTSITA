@@ -827,6 +827,7 @@ async function programarViaje() {
                 fila.querySelector('[name="gasto_banco_id[]"]').value || null;
             const fechaAplicacion =
                 fila.querySelector('[name="fechaAplicacion[]"]').value || null;
+            const gastoId = fila.dataset.gastoId || (fila.querySelector('.gasto-id-input')?.value) || null;
 
             if (motivoVal === 'OTR01' && conceptoOtro === "") {
                 Swal.fire(
@@ -875,6 +876,8 @@ async function programarViaje() {
 
             if (motivoVal !== "" || monto > 0) {
                 gastosValidos.push({
+                    id: gastoId,
+                    id_precarga: gastoId,
                     motivo: motivoVal,
                     conceptoOtro: conceptoOtro,
                     monto,
@@ -995,15 +998,7 @@ async function programarViaje() {
     });
 }
 
-$(".moneyformat").on("focus", (e) => {
-    var val = e.target.value;
-    e.target.value = reverseMoneyFormat(val);
-});
-
-$(".moneyformat").on("blur", (e) => {
-    var val = e.target.value;
-    e.target.value = moneyFormat(val);
-});
+// Nota: Los listeners de .moneyformat son manejados de forma unificada en common.js
 
 /* cmbTipoUnidad.addEventListener("change", (e) => {
     let isActive = e.target.value == "Sencillo" ? true : false;

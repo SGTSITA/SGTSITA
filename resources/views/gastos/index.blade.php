@@ -9,11 +9,19 @@
         <div class="card-header bg-transparent d-flex justify-content-between align-items-center flex-wrap gap-3">
             <div>
                 <h5 class="mb-0">Gastos</h5>
-                <p class="text-sm text-muted mb-0">Modulo unificado para gastos del periodo, viaje, cotización.</p>
+                <p class="text-sm text-muted mb-0">Módulo unificado para gastos del periodo, viaje, cotización.</p>
             </div>
-            <button type="button" class="btn btn-sm btn-info" data-bs-toggle="modal" data-bs-target="#modalGastoNew">
-                <i class="fa fa-plus"></i> Registrar gasto
-            </button>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <button type="button" class="btn btn-sm btn-outline-primary mb-0" id="btnAbrirReporteUnificado">
+                    <i class="fa fa-table me-1"></i> Reporte Unificado (Matriz)
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-dark mb-0" id="btnAbrirCatalogoCategorias">
+                    <i class="fa fa-tags me-1"></i> Categorías / Subcategorías
+                </button>
+                <button type="button" class="btn btn-sm btn-info mb-0" data-bs-toggle="modal" data-bs-target="#modalGastoNew">
+                    <i class="fa fa-plus me-1"></i> Registrar gasto
+                </button>
+            </div>
         </div>
 
         <!-- Cards de Totales -->
@@ -125,6 +133,10 @@
                         <button type="button" class="btn btn-sm btn-success mb-0 px-2 text-nowrap" id="btnPayMultiple"
                             title="Pagar seleccionados">
                             Pagar
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-warning mb-0 px-2 text-nowrap" id="btnReclasificarMultiple"
+                            title="Reclasificar seleccionados">
+                            <i class="fa fa-tags"></i>
                         </button>
                     </div>
                 </div>
@@ -554,6 +566,23 @@
                                     Opcional para asociar este gasto general a una unidad.
                                 @endif
                             </small>
+
+                            @if ($requiereUnidadGasto ?? false)
+                                <div class="mt-3" id="divPeriodoUnidadConfirmNew">
+                                    <label class="form-label fw-bold text-info">
+                                        Confirmar Unidad / Equipo <span class="text-danger">*</span>
+                                    </label>
+                                    <select class="form-select" name="id_equipo_confirmacion" id="selectPeriodoUnidadConfirmNew">
+                                        <option value="">-- Confirmar Seleccionando la Misma Unidad / Equipo --</option>
+                                        @foreach ($equipos as $e)
+                                            <option value="{{ $e->id }}">{{ $e->texto_select }}</option>
+                                        @endforeach
+                                    </select>
+                                    <small class="text-muted">
+                                        Seleccione nuevamente la misma unidad para confirmar que esté bien elegida.
+                                    </small>
+                                </div>
+                            @endif
                         </div>
 
                         {{-- UNIDADES --}}
@@ -903,6 +932,8 @@
     {{-- Sub-modales para operaciones bancarias in-situ desde el registro de gasto --}}
     @include('gastos.modals.modal_movimiento_in_gasto')
     @include('gastos.modals.modal_transferencia_in_gasto')
+    @include('gastos.modals.modal_catalogo_categorias')
+    @include('gastos.modals.modal_reclasificar_gasto')
 @endsection
 
 @section('js_custom')
@@ -924,6 +955,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css" />
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
     <script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/l10n/es.js"></script>
+    <script src="{{ asset('js/sgt/gastos/reporte_unificado_y_categorias.js') }}?v={{ filemtime(public_path('js/sgt/gastos/reporte_unificado_y_categorias.js')) }}"></script>
 
     <script>
         window.mesinicio = null;
@@ -1154,6 +1186,17 @@
                         abrirModalEditar(params.data);
                     });
                     this.eGui.appendChild(btnEditar);
+
+                    const btnReclasificar = document.createElement('button');
+                    btnReclasificar.className = 'btn btn-xs btn-outline-info my-0 py-1 px-2';
+                    btnReclasificar.innerHTML = '<i class="fa fa-tags"></i>';
+                    btnReclasificar.title = 'Reclasificar categoría / subcategoría';
+                    btnReclasificar.addEventListener('click', () => {
+                        if (typeof abrirModalReclasificarIndividual === 'function') {
+                            abrirModalReclasificarIndividual(params.data);
+                        }
+                    });
+                    this.eGui.appendChild(btnReclasificar);
                 }
 
                 // HISTORIAL
@@ -1649,6 +1692,7 @@
 
             const tipoGastoInput = document.getElementById('tipo_gasto');
             const selectPUnidad = document.getElementById('selectPeriodoUnidadNew');
+            const selectPUnidadConfirm = document.getElementById('selectPeriodoUnidadConfirmNew');
 
             if (input.value === 'Equipo') {
                 document.getElementById('aplicacion-equipoNew').classList.remove('d-none');
@@ -1658,6 +1702,10 @@
                     selectPUnidad.value = '';
                     selectPUnidad.required = false;
                 }
+                if (selectPUnidadConfirm) {
+                    selectPUnidadConfirm.value = '';
+                    selectPUnidadConfirm.required = false;
+                }
             } else if (input.value === 'Viaje') {
                 document.getElementById('aplicacion-viajeNew').classList.remove('d-none');
                 tipoGastoInput.value = 'viaje';
@@ -1666,6 +1714,10 @@
                     selectPUnidad.value = '';
                     selectPUnidad.required = false;
                 }
+                if (selectPUnidadConfirm) {
+                    selectPUnidadConfirm.value = '';
+                    selectPUnidadConfirm.required = false;
+                }
             } else {
                 tipoGastoInput.value = 'periodo';
                 document.getElementById('impacto').value = 'periodo';
@@ -1673,6 +1725,7 @@
                     const pDiv = document.getElementById('aplicacion-periodoUnidadNew');
                     if (pDiv) pDiv.classList.remove('d-none');
                     if (selectPUnidad) selectPUnidad.required = true;
+                    if (selectPUnidadConfirm) selectPUnidadConfirm.required = true;
                 }
             }
         }
@@ -1758,6 +1811,19 @@
                     if (!selectPeriodoUnidad || !selectPeriodoUnidad.value) {
                         Swal.fire('Unidad Requerida',
                             'Debe seleccionar la Unidad / Equipo correspondiente a este gasto.', 'warning');
+                        return;
+                    }
+
+                    const selectPeriodoUnidadConfirm = document.getElementById('selectPeriodoUnidadConfirmNew');
+                    if (!selectPeriodoUnidadConfirm || !selectPeriodoUnidadConfirm.value) {
+                        Swal.fire('Confirmación Requerida',
+                            'Debe confirmar la Unidad / Equipo seleccionándola nuevamente en el segundo selector.', 'warning');
+                        return;
+                    }
+
+                    if (selectPeriodoUnidad.value !== selectPeriodoUnidadConfirm.value) {
+                        Swal.fire('Las Unidades no coinciden',
+                            'La unidad de confirmación no coincide con la primera unidad seleccionada. Verifique que ambas sean exactamente la misma.', 'warning');
                         return;
                     }
                 }
@@ -1866,6 +1932,10 @@
                         if (pUnidad) {
                             pUnidad.value = '';
                         }
+                        const pUnidadConfirm = document.getElementById('selectPeriodoUnidadConfirmNew');
+                        if (pUnidadConfirm) {
+                            pUnidadConfirm.value = '';
+                        }
                         const pDiv = document.getElementById('aplicacion-periodoUnidadNew');
                         if (pDiv && window.requiereUnidadGasto) {
                             pDiv.classList.remove('d-none');
@@ -1920,8 +1990,12 @@
             if (formasAplicarVal === 'Periodo') {
                 const unidadPeriodoVal = gasto.id_equipo || (gasto.unidades_ids && gasto.unidades_ids.length > 0 ? gasto.unidades_ids[0] : '');
                 const selectP = document.getElementById('selectPeriodoUnidadNew');
+                const selectPConfirm = document.getElementById('selectPeriodoUnidadConfirmNew');
                 if (selectP && unidadPeriodoVal) {
                     selectP.value = String(unidadPeriodoVal);
+                }
+                if (selectPConfirm && unidadPeriodoVal) {
+                    selectPConfirm.value = String(unidadPeriodoVal);
                 }
                 const pDiv = document.getElementById('aplicacion-periodoUnidadNew');
                 if (pDiv && (window.requiereUnidadGasto || unidadPeriodoVal)) {
@@ -2073,6 +2147,9 @@
                 // 1.1 Si es Periodo y tiene id_equipo
                 if (draft.id_equipo && document.getElementById('selectPeriodoUnidadNew')) {
                     document.getElementById('selectPeriodoUnidadNew').value = draft.id_equipo;
+                    if (document.getElementById('selectPeriodoUnidadConfirmNew')) {
+                        document.getElementById('selectPeriodoUnidadConfirmNew').value = draft.id_equipo;
+                    }
                 }
 
                 // 2. Choices.js unidades / viajes
@@ -2347,6 +2424,10 @@
             const pUnidad = document.getElementById('selectPeriodoUnidadNew');
             if (pUnidad) {
                 pUnidad.value = '';
+            }
+            const pUnidadConfirm = document.getElementById('selectPeriodoUnidadConfirmNew');
+            if (pUnidadConfirm) {
+                pUnidadConfirm.value = '';
             }
             if (choicesUnidades) choicesUnidades.removeActiveItems();
             if (choicesViajes) choicesViajes.removeActiveItems();

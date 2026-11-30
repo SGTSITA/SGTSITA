@@ -40,6 +40,7 @@ class ReporteriaService
             ->where('gasto_imputaciones.imputable_type', \App\Models\Equipo::class)
             ->where('gastos.id_empresa', $idEmpresa)
             ->whereNull('gastos.deleted_at')
+            ->where('gastos.estatus', '!=', 'cancelado')
             ->whereBetween('gasto_imputaciones.fecha_imputacion', [$fechaI->format('Y-m-d'), $fechaF->format('Y-m-d')])
             ->when(!empty($idEquipo), function ($q) use ($idEquipo) {
                 $q->where('gasto_imputaciones.imputable_id', $idEquipo);
@@ -132,13 +133,16 @@ class ReporteriaService
                 $q->where('tipo_vinculo', 'cotizacion')
                   ->where('vinculable_type', Cotizaciones::class)
                   ->where('vinculable_id', $d->id_cotizacion);
-            })->where('tipo_gasto', 'cotizacion')->get();
+            })->where('tipo_gasto', 'cotizacion')
+              ->where('estatus', '!=', 'cancelado')
+              ->get();
 
             $gastosOperador = Gasto::whereHas('vinculos', function ($q) use ($d) {
                 $q->where('tipo_vinculo', 'cotizacion')
                   ->where('vinculable_type', Cotizaciones::class)
                   ->where('vinculable_id', $d->id_cotizacion);
             })->whereIn('tipo_gasto', ['operador', 'viaje'])
+              ->where('estatus', '!=', 'cancelado')
               ->whereDoesntHave('categoria', fn ($cq) => $cq->where('categoria', 'Sueldos de Operadores'))
               ->where(function ($q) {
                   $q->whereNull('origen_legacy')->orWhereNotIn('origen_legacy', [
@@ -239,15 +243,59 @@ class ReporteriaService
 
         return $Info;
     }
-    public function getGastosGeneralesPeriodo(string $startDate, string $endDate, int $idEmpresa)
+    public function getGastosGeneralesPeriodo(string $startDate, string $endDate, int $idEmpresa, ?int $idEquipo = null)
     {
-        return Gasto::with(['categoria', 'pagos'])
+        $query = Gasto::with(['categoria', 'pagos', 'equipo', 'vinculos.vinculable'])
             ->join('gasto_imputaciones as gi', 'gastos.id', '=', 'gi.gasto_id')
             ->where('gastos.id_empresa', $idEmpresa)
-            ->whereIn('gi.tipo_imputacion', ['periodo', 'empresa'])
+            ->where('gastos.estatus', '!=', 'cancelado')
+            ->whereIn('gi.tipo_imputacion', ['periodo', 'empresa', 'unidad'])
             ->whereBetween('gi.fecha_imputacion', [$startDate, $endDate])
-            ->select('gastos.*', 'gi.monto_imputado as monto_aplicado', 'gi.fecha_imputacion as fecha_aplicada')
-            ->get();
+            ->select('gastos.*', 'gi.monto_imputado as monto_aplicado', 'gi.fecha_imputacion as fecha_aplicada');
+
+        if (!empty($idEquipo)) {
+            $query->where(function ($q) use ($idEquipo) {
+                $q->where('gastos.id_equipo', $idEquipo)
+                  ->orWhereHas('vinculos', function ($sub) use ($idEquipo) {
+                      $sub->where('tipo_vinculo', 'unidad')
+                          ->where('vinculable_id', $idEquipo);
+                  })
+                  ->orWhere(function ($sub) use ($idEquipo) {
+                      $sub->where('gi.imputable_type', \App\Models\Equipo::class)
+                          ->where('gi.imputable_id', $idEquipo);
+                  });
+            });
+        }
+
+        $gastos = $query->get();
+
+        foreach ($gastos as $gasto) {
+            $eq = $gasto->equipo;
+            if (!$eq && $gasto->id_equipo) {
+                $eq = \App\Models\Equipo::find($gasto->id_equipo);
+            }
+            if (!$eq && $gasto->relationLoaded('vinculos')) {
+                $vUnidad = $gasto->vinculos->firstWhere('tipo_vinculo', 'unidad');
+                if ($vUnidad && $vUnidad->vinculable instanceof \App\Models\Equipo) {
+                    $eq = $vUnidad->vinculable;
+                } elseif ($vUnidad && !empty($vUnidad->vinculable_id)) {
+                    $eq = \App\Models\Equipo::find($vUnidad->vinculable_id);
+                }
+            }
+
+            if ($eq) {
+                $codigo = $eq->id_equipo ?: ($eq->placas ?: 'UNIDAD #' . $eq->id);
+                $marca = $eq->marca ?: 'TRACTO';
+                $placas = $eq->placas ?: 'S/P';
+                $gasto->unidad_texto = trim("{$codigo} - {$marca} [{$placas}]");
+                $gasto->equipo_id_resuelto = $eq->id;
+            } else {
+                $gasto->unidad_texto = 'SIN UNIDAD ASIGNADA';
+                $gasto->equipo_id_resuelto = null;
+            }
+        }
+
+        return $gastos;
     }
 
     /**
@@ -439,7 +487,7 @@ class ReporteriaService
     /**
      * Exportar Liquidados CXC a Excel o PDF
      */
-    public function exportLiquidadosCxc(array $cotizacionIds, string $fileType)
+    public function exportLiquidadosCxc(array $cotizacionIds, string $fileType, bool $separarUnidades = false)
     {
         $fechaCarbon = Carbon::now();
 
@@ -459,10 +507,10 @@ class ReporteriaService
         $fileName = "cxc_{$idCliente}_{$timestamp}.{$fileType}";
 
         if ($fileType == "xlsx") {
-            Excel::store(new \App\Exports\LiquidadosCxcExport($cotizaciones, $fechaCarbon, $bancos_oficiales, $bancos_no_oficiales, $registrosBanco, $user, $cotizacion_first), $fileName, 'public');
+            Excel::store(new \App\Exports\LiquidadosCxcExport($cotizaciones, $fechaCarbon, $bancos_oficiales, $bancos_no_oficiales, $registrosBanco, $user, $cotizacion_first, $separarUnidades), $fileName, 'public');
             return Response::download(storage_path('app/public/' . $fileName), $fileName)->deleteFileAfterSend(true);
         } else {
-            $pdf = PDF::loadView('reporteria.liquidados.cxc.pdf', compact('cotizaciones', 'fechaCarbon', 'bancos_oficiales', 'bancos_no_oficiales', 'registrosBanco', 'user', 'cotizacion_first'))
+            $pdf = PDF::loadView('reporteria.liquidados.cxc.pdf', compact('cotizaciones', 'fechaCarbon', 'bancos_oficiales', 'bancos_no_oficiales', 'registrosBanco', 'user', 'cotizacion_first', 'separarUnidades'))
                 ->setPaper([0, 0, 595, 1200], 'landscape');
 
             $pdf->save(storage_path('app/public/' . $fileName));
@@ -472,14 +520,15 @@ class ReporteriaService
         }
     }
 
+
     /**
      * Exportar Liquidados CXP a Excel o PDF
      */
-    public function exportLiquidadosCxp(array $cotizacionIds, string $fileType)
+    public function exportLiquidadosCxp(array $cotizacionIds, string $fileType, bool $separarUnidades = false)
     {
         $fechaCarbon = Carbon::now();
 
-        $cotizaciones = Asignaciones::with(['Proveedor', 'Contenedor.Cotizacion.estadoCuenta', 'Contenedor.Cotizacion.pagos.cobroPago.bancoA', 'Contenedor.Cotizacion.pagos.cobroPago.bancoB', 'Contenedor.Cotizacion.pagos.cobroPago.bancoProveedorA', 'Contenedor.Cotizacion.pagos.cobroPago.bancoProveedorB'])
+        $cotizaciones = Asignaciones::with(['Camion', 'Proveedor', 'Contenedor.Cotizacion.estadoCuenta', 'Contenedor.Cotizacion.pagos.cobroPago.bancoA', 'Contenedor.Cotizacion.pagos.cobroPago.bancoB', 'Contenedor.Cotizacion.pagos.cobroPago.bancoProveedorA', 'Contenedor.Cotizacion.pagos.cobroPago.bancoProveedorB'])
             ->whereIn('id', $cotizacionIds)
             ->get();
 
@@ -495,10 +544,10 @@ class ReporteriaService
         $fileName = "cxp_{$idProveedor}_{$timestamp}.{$fileType}";
 
         if ($fileType == "xlsx") {
-            Excel::store(new \App\Exports\LiquidadosCxpExport($cotizaciones, $fechaCarbon, $bancos_oficiales, $bancos_no_oficiales, $registrosBanco, $user, $cotizacion), $fileName, 'public');
+            Excel::store(new \App\Exports\LiquidadosCxpExport($cotizaciones, $fechaCarbon, $bancos_oficiales, $bancos_no_oficiales, $registrosBanco, $user, $cotizacion, $separarUnidades), $fileName, 'public');
             return Response::download(storage_path('app/public/' . $fileName), $fileName)->deleteFileAfterSend(true);
         } else {
-            $pdf = PDF::loadView('reporteria.liquidados.cxp.pdf', compact('cotizaciones', 'fechaCarbon', 'bancos_oficiales', 'bancos_no_oficiales', 'registrosBanco', 'user', 'cotizacion'))
+            $pdf = PDF::loadView('reporteria.liquidados.cxp.pdf', compact('cotizaciones', 'fechaCarbon', 'bancos_oficiales', 'bancos_no_oficiales', 'registrosBanco', 'user', 'cotizacion', 'separarUnidades'))
                 ->setPaper('a4', 'landscape');
 
             $pdf->save(storage_path('app/public/' . $fileName));
