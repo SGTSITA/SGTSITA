@@ -2,6 +2,10 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Fix Guardado de Costos y Auditoría en `/cotizaciones/edit/{id}`:**
+  - `ViajesCostos::getAuditoriaData()` resuelve `num_contenedor` y `empresa_id` en `activity_log`. En `ViajesCostosService`, eliminaciones a `0` usan `->get()->each->delete()` para disparar `AuditObserver::deleted()`. Corregido typo `'deletedd'` → `'deleted'` y excluidos `editing_by`/`editing_at` en `AuditObserver` (más `updateQuietly` en `edit()`).
+  - `ViajesCostosService::obtenerCostosFormulario()` agrega fallback a columnas de `cotizaciones` si `viajes_costos` aún no existe, y `CotizacionesService::actualizarCotizacionDesdeEdit()` (Thin Controller en `CotizacionesController::update`) blinda llaves null-safe, limpieza monetaria, `num_boleta_liberacion` (`??`), viajes propios vs proveedor y recálculo atómico de `total` en `DB::transaction()`.
+  - En `editv1.blade.php`: se conserva `#btnCambiarCimaOpcion` exclusivo para usuarios con `cotizacion-cambiocimamep` sin `cotizacion-valores` (proveedores externos) evitando el doble botón "Guardar" en admins; en `cotizaciones.js` se corrigió validación de `formFieldsProveedor` (`item.id`), envío de `#total1` y recálculo previo al submit.
 - **Spec 030 (Columna Proveedor y Copiado en Seguimiento + Reporte Unificado y Reclasificación de Gastos):**
   - Columna PROVEEDOR agregada en `/cotizaciones/index` (AG Grid) inmediatamente después de `Destino`, visible exclusivamente para usuarios con permiso `'ver-proveedor-seguimiento'` (con migración de permiso Spatie).
   - Copiado de celdas habilitado en AG Grid (`enableCellTextSelection: true`, `ensureDomOrder: true`, CSS `user-select: text !important`) más botón de copiado rápido al portapapeles en `# Contenedor` con feedback Toast; ancho ampliado a `width: 230, minWidth: 215` y `white-space: nowrap` para dar holgura a folios largos (como `TCNU5981912-IS340` y superiores) evitando desbordes o saltos de línea indeseados en la grilla.
@@ -66,7 +70,11 @@ Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 - **Specs operativas activas:** Spec 002–018 (`/liquidaciones/ajustes`, `#filtro_unidad`, Reporte Personalizado CXC, Naanix GPS, Multi-equipo `requiere_unidad_gasto == 1`).
 
 ## Decisiones arquitectónicas (y por qué)
-- Thin Controllers estrictos: los controladores solo reciben requests, validan con FormRequests y delegan a Services bajo `DB::transaction()`.
+- **Thin Controllers & Reusable Services (Regla de Oro Innegociable):**
+  - Cero lógica de negocio o consultas de BD (Eloquent/Query Builder) en Controllers.
+  - El Controller actúa exclusivamente como orquestador HTTP: recibe el Request, valida mediante FormRequest, delega al Service de dominio (`app/Services/`) y retorna la respuesta (View, JSON o Stream).
+  - Toda consulta, mutación, cálculo o transacción (`DB::transaction()`) reside 100% en el Service.
+  - **Reutilización obligatoria de métodos**: Si un método existente en un Service resuelve una consulta, filtrado o sincronización (o puede adaptarse con parámetros opcionales), DEBE reutilizarse; queda prohibido duplicar código o crear métodos paralelos redundantes.
 - Precargas de Diésel y Préstamos: el combustible físico permanece en la unidad y el anticipo se convierte en pasivo del chofer sin duplicar salidas de banco.
 - Deduplicación de Viáticos y Aislamiento de Sueldos: `tipo_gasto = 'operador'` se filtra fuera de gastos de planeación.
 - Multi-equipo H00 Global: activado estrictamente con `requiere_unidad_gasto == 1`.

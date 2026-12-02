@@ -2075,9 +2075,9 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
         pesoContenedorField.classList.remove("is-invalid");
     }
 
-    let sobrePeso = document.getElementById("sobrepeso").value;
-    let precioSobrePeso = document.getElementById("precio_sobre_peso").value;
-    if (sobrePeso > 0 && precioSobrePeso.length <= 0) {
+    let sobrePeso = document.getElementById("sobrepeso")?.value ?? "0";
+    let precioSobrePeso = document.getElementById("precio_sobre_peso")?.value ?? "0";
+    if (parseFloat(sobrePeso) > 0 && String(precioSobrePeso).trim().length <= 0) {
         Swal.fire(
             "El campo Precio Sobre Peso es obligatorio",
             "Parece que no ha proporcionado información en el campo Precio Sobre Peso",
@@ -2086,17 +2086,24 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
         return false;
     }
 
+    // Recalcular totales justo antes de armar el payload (cubre Enter sin blur)
+    if (typeof calcularTotal === "function") {
+        calcularTotal(actionFrm || "crear");
+    }
+
     const formData = {};
 
     formFields.forEach((item) => {
         var input = item.field;
         var inputValue = document.getElementById(input);
+        if (input === "total" && document.getElementById("total1")) {
+            inputValue = document.getElementById("total1");
+        }
         if (inputValue && item.master == true) {
             if (item.type == "money") {
-                formData[input] =
-                    inputValue.value.length > 0
-                        ? parseFloat(reverseMoneyFormat(inputValue.value))
-                        : 0;
+                var cleanMoney = reverseMoneyFormat(inputValue.value).trim();
+                var parsedMoney = parseFloat(cleanMoney);
+                formData[input] = !isNaN(parsedMoney) ? parsedMoney : 0;
             } else {
                 formData[input] = inputValue.value;
             }
@@ -2106,7 +2113,7 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
     /**Si estamos editando y tiene asignado un proveedor... validar campos de proveedor */
     if (actionFrm == "edit") {
         var passValidation = formFieldsProveedor.every((item) => {
-            var field = document.getElementById(item.field);
+            var field = document.getElementById(item.id);
             if (field) {
                 if (item.required === true && field.value.length == 0) {
                     Swal.fire(
@@ -2128,10 +2135,9 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
             var inputValue = document.getElementById(input);
             if (inputValue) {
                 if (item.type == "money") {
-                    formData[input] =
-                        inputValue.value.length > 0
-                            ? parseFloat(reverseMoneyFormat(inputValue.value))
-                            : 0;
+                    var cleanProvMoney = reverseMoneyFormat(inputValue.value).trim();
+                    var parsedProvMoney = parseFloat(cleanProvMoney);
+                    formData[input] = !isNaN(parsedProvMoney) ? parsedProvMoney : 0;
                 } else {
                     formData[input] = inputValue.value;
                 }
@@ -2147,7 +2153,11 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
     formData["Contenedores"] = contenedores;
     formData["TipoCotizacion"] = tipoCotizacion;
     formData["sobrePeso"] = sobrePeso;
-    formData["precioSobrePeso"] = reverseMoneyFormat(precioSobrePeso);
+    var cleanPrecioSobrePeso = reverseMoneyFormat(precioSobrePeso).trim();
+    formData["precioSobrePeso"] =
+        cleanPrecioSobrePeso && !isNaN(parseFloat(cleanPrecioSobrePeso))
+            ? parseFloat(cleanPrecioSobrePeso)
+            : 0;
     //coordenadas para comparacion
 
     //nueva cvalidacion de sellecion de lat y lng en mapa , si no no dejar guardar la cotizacion
@@ -2192,12 +2202,12 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
                 },
             );
         },
-        error: function () {
-            Swal.fire(
-                "Error",
-                "Ha ocurrido un error, intentelo nuevamente",
-                "error",
-            );
+        error: function (xhr) {
+            const msg =
+                xhr?.responseJSON?.Mensaje ||
+                xhr?.responseJSON?.message ||
+                "Ha ocurrido un error, intentelo nuevamente";
+            Swal.fire("Error", msg, "error");
         },
     });
 });

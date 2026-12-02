@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Cotizaciones;
 use App\Models\ViajesCostos;
 
 class ViajesCostosService
@@ -14,7 +15,7 @@ class ViajesCostosService
 
     public function eliminarCostos($viaje)
     {
-        $viaje->costos()->delete();
+        $viaje->costos()->get()->each->delete();
     }
 
     public function recalcularTotales($viaje)
@@ -25,22 +26,98 @@ class ViajesCostosService
                 : $costo->monto;
         });
     }
+
+    /**
+     * Construye el arreglo de costos para la vista de edición de cotización.
+     * Prioriza viajes_costos del viaje activo y aplica fallback a las columnas de cotizaciones
+     * únicamente cuando el viaje aún no cuenta con registros sincronizados en viajes_costos.
+     */
+    public function obtenerCostosFormulario(Cotizaciones $cotizacion): array
+    {
+        $mapaCostos = config('CatAuxiliares.costosViajes', []);
+
+        $viaje = $cotizacion->viajes()
+            ->orderByRaw("CASE WHEN estado = 'activo' THEN 0 ELSE 1 END")
+            ->with('costos')
+            ->first();
+
+        $tieneCostosEnViaje = $viaje && $viaje->costos->isNotEmpty();
+        $costosForm = [];
+
+        foreach ($mapaCostos as $input => $config) {
+            $concepto = $config['concepto'];
+            $costo = $viaje?->costos->firstWhere('concepto', $concepto);
+
+            if ($tieneCostosEnViaje) {
+                $costosForm[$input] = (float) ($costo?->monto ?? 0);
+            } else {
+                $costosForm[$input] = $this->limpiarMonto($cotizacion->{$input} ?? 0);
+            }
+        }
+
+        $sobrepeso = $viaje?->costos->firstWhere('concepto', 'sobrepeso');
+
+        if ($tieneCostosEnViaje) {
+            $costosForm['precio_sobre_peso'] = (float) ($sobrepeso?->meta['precio_sobre_peso'] ?? 0);
+            $costosForm['sobrepeso_viaje'] = (float) ($sobrepeso?->meta['peso'] ?? 0);
+            $costosForm['precio_tonelada'] = (float) ($sobrepeso?->meta['precio_tonelada'] ?? 0);
+            $costosForm['total_sobrepeso_viaje'] = (float) ($sobrepeso?->monto ?? 0);
+        } else {
+            $pesoSobrepeso = $this->limpiarMonto($cotizacion->sobrepeso ?? 0);
+            $precioSobrepeso = $this->limpiarMonto($cotizacion->precio_sobre_peso ?? 0);
+            $totalSobrepeso = $this->limpiarMonto($cotizacion->precio_tonelada ?? round($pesoSobrepeso * $precioSobrepeso, 2));
+
+            $costosForm['precio_sobre_peso'] = $precioSobrepeso;
+            $costosForm['sobrepeso_viaje'] = $pesoSobrepeso;
+            $costosForm['precio_tonelada'] = $totalSobrepeso;
+            $costosForm['total_sobrepeso_viaje'] = $totalSobrepeso;
+        }
+
+        $totalCalculado = round(
+            ($costosForm['precio_viaje'] ?? 0)
+            + ($costosForm['burreo'] ?? 0)
+            + ($costosForm['maniobra'] ?? 0)
+            + ($costosForm['estadia'] ?? 0)
+            + ($costosForm['otro'] ?? 0)
+            + ($costosForm['total_sobrepeso_viaje'] ?? 0)
+            + ($costosForm['iva'] ?? 0)
+            - ($costosForm['retencion'] ?? 0),
+            2
+        );
+
+        $costosForm['total'] = $totalCalculado > 0
+            ? $totalCalculado
+            : $this->limpiarMonto($cotizacion->total ?? 0);
+
+        return $costosForm;
+    }
+
+    /**
+     * Limpia y convierte valores monetarios/numéricos a float seguro.
+     */
+    public function limpiarMonto($valor): float
+    {
+        if ($valor === null || $valor === '') {
+            return 0.0;
+        }
+        $limpio = preg_replace('/[^\d.\-]/', '', str_replace(',', '', (string) $valor));
+
+        return is_numeric($limpio) ? round((float) $limpio, 2) : 0.0;
+    }
+
     private function procesarCostosBase($viaje, $request)
     {
-        $mapaCostos = config('CatAuxiliares.costosViajes');
+        $mapaCostos = config('CatAuxiliares.costosViajes', []);
 
         foreach ($mapaCostos as $input => $configCosto) {
-
-
             if (!empty($configCosto['usa_meta'])) {
                 continue;
             }
 
             $rawVal = is_object($request) ? ($request->$input ?? 0) : ($request[$input] ?? 0);
-            $monto = floatval(str_replace(',', '', (string) $rawVal));
+            $monto = $this->limpiarMonto($rawVal);
 
             if ($monto > 0) {
-
                 ViajesCostos::updateOrCreate(
                     [
                         'viaje_id' => $viaje->id,
@@ -51,19 +128,22 @@ class ViajesCostosService
                         'tipo_operacion' => $configCosto['tipo_operacion'],
                     ]
                 );
-
             } else {
-
+                // Eliminación por instancia Eloquent para disparar AuditObserver::deleted()
                 ViajesCostos::where('viaje_id', $viaje->id)
                     ->where('concepto', $configCosto['concepto'])
-                    ->delete();
+                    ->get()
+                    ->each->delete();
             }
         }
     }
+
     private function procesarSobrepeso($viaje, $request)
     {
-        $rawPrecio = is_object($request) ? ($request->precio_sobre_peso ?? 0) : ($request['precio_sobre_peso'] ?? 0);
-        $precio = floatval(str_replace(',', '', (string) $rawPrecio));
+        $rawPrecio = is_object($request)
+            ? ($request->precio_sobre_peso ?? $request->precioSobrePeso ?? 0)
+            : ($request['precio_sobre_peso'] ?? $request['precioSobrePeso'] ?? 0);
+        $precio = $this->limpiarMonto($rawPrecio);
 
         // Calcular la diferencia exacta con los decimales reales de peso_contenedor
         $pesoExacto = 0;
@@ -80,15 +160,17 @@ class ViajesCostosService
             }
         }
 
-        $rawSobrepeso = is_object($request) ? ($request->sobrePeso ?? $request->sobrepeso ?? 0) : ($request['sobrePeso'] ?? $request['sobrepeso'] ?? 0);
-        $peso = $pesoExacto > 0 ? $pesoExacto : floatval(str_replace(',', '', (string) $rawSobrepeso));
+        $rawSobrepeso = is_object($request)
+            ? ($request->sobrePeso ?? $request->sobrepeso ?? 0)
+            : ($request['sobrePeso'] ?? $request['sobrepeso'] ?? 0);
+        $peso = $pesoExacto > 0 ? $pesoExacto : $this->limpiarMonto($rawSobrepeso);
         $monto = round($precio * $peso, 2);
 
         if ($monto > 0) {
             ViajesCostos::updateOrCreate(
                 [
                     'viaje_id' => $viaje->id,
-                    'concepto' => 'sobrepeso'
+                    'concepto' => 'sobrepeso',
                 ],
                 [
                     'monto' => $monto,
@@ -97,13 +179,15 @@ class ViajesCostosService
                         'precio_sobre_peso' => $precio,
                         'peso' => $peso,
                         'precio_tonelada' => $monto,
-                    ]
+                    ],
                 ]
             );
         } else {
+            // Eliminación por instancia Eloquent para disparar AuditObserver::deleted()
             ViajesCostos::where('viaje_id', $viaje->id)
                 ->where('concepto', 'sobrepeso')
-                ->delete();
+                ->get()
+                ->each->delete();
         }
     }
 }
