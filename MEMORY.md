@@ -2,6 +2,10 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Fix Documentos Carta Porte PDF/XML en Modal `/planeaciones` y MEC (`/planeaciones/monitor/board/info-viaje`):**
+  - Migrado `PlaneacionController::infoViaje()` a `PlaneacionService::obtenerInfoViaje()` (Thin Controller) reutilizando `construirMensajeWhatsApp()` y creando el método reutilizable `resolverDocumentosViaje()` (usado también en `finalizarViaje()`).
+  - `response.documents` ahora conserva todos los campos de `docum_cotizacion` e integra `carta_porte`, `carta_porte_xml` y `boleta_vacio` (con respaldo `cotizaciones.img_boleta` → `docum_cotizacion.boleta_vacio`), manteniendo 100% compatibilidad de contrato JSON para `/planeaciones` (`boardCarpos.js`) y MEC (`boardClient.js`).
+  - Actualizados `boardCarpos.js` y `boardClient.js` para iterar sobre `documentosRequeridos` con respaldo multi-origen y evaluación consistente de `canEndTravel` y badge `#cima-label`.
 - **Fix Guardado de Costos y Auditoría en `/cotizaciones/edit/{id}`:**
   - `ViajesCostos::getAuditoriaData()` resuelve `num_contenedor` y `empresa_id` en `activity_log`. En `ViajesCostosService`, eliminaciones a `0` usan `->get()->each->delete()` para disparar `AuditObserver::deleted()`. Corregido typo `'deletedd'` → `'deleted'` y excluidos `editing_by`/`editing_at` en `AuditObserver` (más `updateQuietly` en `edit()`).
   - `ViajesCostosService::obtenerCostosFormulario()` agrega fallback a columnas de `cotizaciones` si `viajes_costos` aún no existe, y `CotizacionesService::actualizarCotizacionDesdeEdit()` (Thin Controller en `CotizacionesController::update`) blinda llaves null-safe, limpieza monetaria, `num_boleta_liberacion` (`??`), viajes propios vs proveedor y recálculo atómico de `total` en `DB::transaction()`.
