@@ -6,12 +6,18 @@ use App\Models\ActivityLog;
 use App\Models\Empresas;
 use Illuminate\Support\Facades\Auth;
 use App\Services\AuditoriaCifrado;
+use App\Services\AuditoriaModelMapperService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Http\Request;
 use Barryvdh\DomPDF\Facade\Pdf;
 
 class AuditoriaController extends Controller
 {
+    public function __construct(
+        protected AuditoriaModelMapperService $mapperService
+    ) {
+    }
+
     public function index()
     {
         // Log::info('Auditoria@index - inicio');
@@ -36,12 +42,13 @@ class AuditoriaController extends Controller
         //  Log::info('Auditoria@index - usuario es admin, consultando logs');
 
         $empresas = Empresas::all();
+        $modulosAgrupados = $this->mapperService->getModulosAgrupados();
 
         // Log::info('Auditoria@index - logs obtenidos', [
         //     'total' => $logs->count(),
         // ]);
 
-        return view('auditoria.index', compact('empresas'));
+        return view('auditoria.index', compact('empresas', 'modulosAgrupados'));
 
     }
     public function data(Request $request)
@@ -50,13 +57,21 @@ class AuditoriaController extends Controller
             abort(403);
         }
         $query = ActivityLog::with(['user', 'empresa'])
-        ->orderByDesc('created_at');
+            ->orderByDesc('created_at');
 
         if ($request->filled('fecha_inicio') && $request->filled('fecha_fin')) {
             $query->whereBetween('created_at', [
                 $request->fecha_inicio . ' 00:00:00',
                 $request->fecha_fin . ' 23:59:59'
             ]);
+        }
+
+        $modulosInput = $request->input('modulos') ?? $request->input('modulo') ?? $request->input('model');
+        if (!empty($modulosInput)) {
+            $modelos = $this->mapperService->getModelosPorClaves($modulosInput);
+            if (!empty($modelos)) {
+                $query->whereIn('model', $modelos);
+            }
         }
 
         if ($request->filled('referencia')) {
@@ -67,7 +82,13 @@ class AuditoriaController extends Controller
             $query->where('empresa_id', $request->empresa_id);
         }
 
-        return $query->get();
+        $logs = $query->limit(5000)->get();
+
+        $logs->each(function ($log) {
+            $log->modelo_label = $this->mapperService->getEtiquetaAmigable($log->model);
+        });
+
+        return $logs;
 
     }
 
@@ -82,6 +103,7 @@ class AuditoriaController extends Controller
             'id' => $id,
             'accion' => $log->action,
             'modelo' => $log->model,
+            'modelo_label' => $this->mapperService->getEtiquetaAmigable($log->model),
             'modelo_id' => $log->model_id,
             'usuario' => $log->user?->name ?? 'Sistema',
             'correo' => $log->user?->email ?? '',
@@ -124,6 +146,7 @@ class AuditoriaController extends Controller
         $data = [
             'accion' => $log->action,
             'modelo' => $log->model,
+            'modelo_label' => $this->mapperService->getEtiquetaAmigable($log->model),
             'modelo_id' => $log->model_id,
             'usuario' => optional($log->user)->name ?? 'Sistema',
              'correo' => $log->user?->email ?? '',

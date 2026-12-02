@@ -14,7 +14,19 @@ class AuditObserver
         'created_at',
         'remember_token',
         'password',
+        'editing_by',
+        'editing_at',
     ];
+
+    private function normalize($data)
+    {
+        return collect($data)->map(function ($value) {
+            if (is_array($value) || is_object($value)) {
+                return json_encode($value);
+            }
+            return $value;
+        })->toArray();
+    }
 
     public function created(Model $model)
     {
@@ -48,7 +60,7 @@ class AuditObserver
 
     public function deleted(Model $model)
     {
-        $this->log('deletedd', $model, $model->getOriginal(), $model->getAttributes());
+        $this->log('deleted', $model, $model->getOriginal(), []);
     }
 
     protected function log($action, Model $model, $old, $new)
@@ -61,8 +73,7 @@ class AuditObserver
 
         $requestData = collect(request()->all())
     ->except($this->exclude)
-    ->filter(fn ($v, $k) => array_key_exists($k, $model->getAttributes()))
-    ->toArray() ?? [];
+       ->toArray() ?? [];
 
         $referencia =  AuditoriaDataExtractor::extract($model, $old, $new);
 
@@ -71,7 +82,15 @@ class AuditObserver
         $old = is_array($old) ? $old : [];
         $new = is_array($new) ? $new : [];
 
-        $cambios = array_diff_assoc($new, $old);
+        $old = collect($old)->except($this->exclude)->toArray();
+        $new = collect($new)->except($this->exclude)->toArray();
+
+        $oldNormalized = $this->normalize($old);
+        $newNormalized = $this->normalize($new);
+
+        $cambios = $action === 'deleted'
+            ? array_diff_assoc($oldNormalized, $newNormalized)
+            : array_diff_assoc($newNormalized, $oldNormalized);
 
         //dd($cambios);
 
@@ -89,9 +108,13 @@ class AuditObserver
         ? json_encode(array_keys($cambios))
         : null,
 
-    'empresa_id' => $model->empresa_id ?? auth()->user()->id_empresa,
+    'empresa_id' => $model->empresa_id ?? $model->id_empresa ?? $referencia['empresa_id'] ?? auth()->user()?->id_empresa ?? null,
 
     'referencia' =>  $referencia['referencia'] ?? null,
+
+
+    'created_at' => now('America/Mexico_City'),
+    'updated_at' => now('America/Mexico_City'),
         ]);
     }
 }

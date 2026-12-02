@@ -37,7 +37,7 @@
                                 <h5 class="mb-1 font-weight-bolder">
                                     {{ $operador->nombre }}
                                     <input type="hidden" id="IdOperador"
-                                        value="{{ str_pad($operador->id, 10, '0', STR_PAD_LEFT) }}" />
+                                        value="{{ $operador->id }}" />
                                 </h5>
                                 <p class="mb-0 font-weight-bold text-sm">Liquidación viajes operador</p>
                             </div>
@@ -92,6 +92,10 @@
                                     <i class="fa fa-coins"></i>
                                     Justificar Gastos
                                 </button>
+                                <button type="button" id="btnGestionarDineroViaje" class="btn btn-sm bg-gradient-secondary">
+                                    <i class="fa fa-list-check"></i>
+                                    Ver / Quitar dinero viaje
+                                </button>
                             </div>
                         </div>
                     </div>
@@ -114,6 +118,8 @@
     @include('liquidaciones.modal-justificar-gasto')
     @include('liquidaciones.modal-justificar-hotable')
     @include('liquidaciones.modal-detalle-pagar')
+    @include('liquidaciones.modal-historial-dinero-viaje')
+    @include('liquidaciones.modal-gestionar-viaticos')
 @endsection
 
 @push('custom-javascript')

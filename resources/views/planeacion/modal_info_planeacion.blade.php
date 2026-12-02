@@ -79,6 +79,19 @@
                             Telefono:
                             <b id="telefonoOperador"></b>
                         </p>
+
+                        @can('ver-datos-compartidos-whatsapp')
+                            <div class="mt-3 border-top pt-2" id="datosCompartidosWhatsAppDiv" style="display: none;">
+                                <h6 class="text-primary font-weight-bold"
+                                    style="color: #25d366 !important; border-left-color: #25d366 !important;">
+                                    <i class="fab fa-whatsapp"></i> Compartir con el Operador
+                                </h6>
+                                <button type="button" class="btn btn-sm btn-success" id="btnReenviarWhatsApp"
+                                    style="background-color: #25d366; border-color: #25d366;">
+                                    <i class="fab fa-whatsapp"></i> Reenviar a WhatsApp
+                                </button>
+                            </div>
+                        @endcan
                     </div>
                 </div>
                 <div class="">
@@ -110,6 +123,23 @@
                             IMEI Chasis:
                             <b id="imei_chasis"></b>
                         </p>
+                        <div class="d-none mt-2 mb-2" id="info_diesel_reasignado_row">
+                            <label class="text-xs fw-bold text-muted text-uppercase mb-1 d-block">Diésel Precargado:</label>
+                            <a class="btn btn-xs bg-gradient-info text-white text-decoration-none shadow-none mb-1 d-inline-flex align-items-center gap-1"
+                               data-bs-toggle="collapse" data-toggle="collapse" href="#collapseModalInfoDiesel" role="button" aria-expanded="false">
+                                <i class="fas fa-gas-pump"></i>
+                                <span id="info_diesel_reasignado_texto">Diésel Precargado</span>
+                                <i class="fas fa-chevron-down ms-1" style="font-size: 10px;"></i>
+                            </a>
+                            <div class="collapse" id="collapseModalInfoDiesel">
+                                <div class="card card-body p-2 border shadow-none bg-light text-start mt-1" style="font-size: 12px;" id="info_diesel_historial_container">
+                                    <div class="fw-bold text-dark border-bottom pb-1 mb-1">
+                                        <i class="fas fa-history me-1"></i> Trazabilidad del Diésel:
+                                    </div>
+                                    <ul class="list-unstyled mb-0 ps-1" id="info_diesel_historial_list"></ul>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
                 <div class="">
@@ -165,20 +195,29 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-sm bg-gradient-secondary" data-bs-dismiss="modal">Cerrar</button>
-                <button type="button" class="btn btn-sm btn-success" title="Rastrear contenedor" id="btnRastreo">
-                    <i class="fa fa-shipping-fast"></i>
-                    Rastreo
-                </button>
-                <button type="button" class="btn btn-sm bg-gradient-info" id="btnEditarViaje">
-                    <i class="fa fa-edit"></i>
-                    Editar Fechas viaje
-                </button>
-                <button type="button" class="btn btn-sm bg-gradient-danger" id="btnDeshacer">
-                    Deshacer planeación
-                </button>
-                <button type="button" class="btn btn-sm bg-gradient-success" id="btnFinalizar">Finalizar
-                    viaje</button>
+                <button type="button" class="btn btn-sm bg-gradient-secondary"
+                    data-bs-dismiss="modal">Cerrar</button>
+                @can('rastreo-seguimeinto')
+                    <button type="button" class="btn btn-sm btn-success" title="Rastrear contenedor" id="btnRastreo">
+                        <i class="fa fa-shipping-fast"></i>
+                        Rastreo
+                    </button>
+                @endcan
+                @can('editar viaje planeado')
+                    <button type="button" class="btn btn-sm bg-gradient-info" id="btnEditarViaje">
+                        <i class="fa fa-edit"></i>
+                        Editar viaje
+                    </button>
+                @endcan
+                @can('anular-planecion')
+                    <button type="button" class="btn btn-sm bg-gradient-danger" id="btnDeshacer">
+                        Deshacer planeación
+                    </button>
+                @endcan
+                @can('finalizar viaje seguimeinto')
+                    <button type="button" class="btn btn-sm bg-gradient-success" id="btnFinalizar">Finalizar
+                        viaje</button>
+                @endcan
             </div>
         </div>
     </div>
