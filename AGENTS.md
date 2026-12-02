@@ -19,7 +19,8 @@ Sistema ERP de Gestión de Transporte, Logística y Contenedores (JoseMXN / Golo
 - Pruebas unitarias: `vendor/bin/phpunit`
 
 ## Convenciones
-- Thin Controllers: lógica de negocio delegada a `app/Services/`.
+- Thin Controllers estrictos: cero lógica de negocio o consultas directas a BD en Controllers. El controlador actúa exclusivamente como orquestador HTTP (valida, delega al Service y retorna respuesta). Toda query, mutación y transacción (`DB::transaction()`) reside en `app/Services/`.
+- Reutilización de métodos: si un método de servicio ya resuelve una consulta, filtrado o sincronización, debe reutilizarse en lugar de crear métodos o queries paralelas redundantes.
 - Validaciones estrictas en FormRequests (`app/Http/Requests/`).
 - Código y modelos en inglés o español según módulo existente; vistas y mensajes de usuario en español.
 - Diseño consistente con el tema Metronic.

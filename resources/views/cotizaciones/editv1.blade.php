@@ -1494,7 +1494,7 @@
                                                     <img src="{{ asset('img/icon/monedas.webp') }}" alt=""
                                                         width="25px" />
                                                 </span>
-                                                <input type="text" id="txtSumGastos"
+                                                <input type="text" id="txtSumGastosTab"
                                                     class="form-control txtSumGastos" value="0" readonly />
                                             </div>
                                         </div>
@@ -2113,11 +2113,11 @@
                                 @can('cotizacion-valores')
                                     <button type="submit" class="btn btn-primary"
                                         @disabled($bloqueado)>Guardar</button>
-                                @endcan
-
-                                @can('cotizacion-cambiocimamep')
-                                    <button type="button" id="btnCambiarCimaOpcion" data-id="{{ $cotizacion->id }}"
-                                        class="btn btn-primary" @disabled($bloqueado)>Guardar</button>
+                                @else
+                                    @can('cotizacion-cambiocimamep')
+                                        <button type="button" id="btnCambiarCimaOpcion" data-id="{{ $cotizacion->id }}"
+                                            class="btn btn-primary" @disabled($bloqueado)>Guardar</button>
+                                    @endcan
                                 @endcan
 
                             </div>

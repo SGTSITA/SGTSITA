@@ -788,40 +788,13 @@ foreach ($cotizacionesCreadas as $cotizacion) {
             $bloqueado = true;
         } else {
 
-            $cotizacion->update([
+            $cotizacion->updateQuietly([
                 'editing_by' => auth()->id(),
                 'editing_at' => now(),
             ]);
         }
 
-
-        //nuevo refactor costos cotizacion
-
-        $mapaCostos = config('CatAuxiliares.costosViajes');
-
-        $viaje = $cotizacion->viajes()
-    ->where('estado', 'activo')
-    ->with('costos')
-    ->first();
-
-
-        $costosForm = [];
-
-        foreach ($mapaCostos as $input => $config) {
-
-            $concepto = $config['concepto'];
-
-            $costo = $viaje?->costos->firstWhere('concepto', $concepto);
-
-            $costosForm[$input] = $costo?->monto ?? 0;
-        }
-
-        $sobrepeso = $viaje?->costos->firstWhere('concepto', 'sobrepeso');
-
-        $costosForm['precio_sobre_peso'] = $sobrepeso?->meta['precio_sobre_peso'] ?? 0;
-        $costosForm['sobrepeso_viaje'] = $sobrepeso?->meta['peso'] ?? 0;
-        $costosForm['precio_tonelada'] = $sobrepeso?->meta['precio_tonelada'] ?? 0;
-        $costosForm['total_sobrepeso_viaje'] = $sobrepeso?->monto ?? 0;
+        $costosForm = $this->CostosService->obtenerCostosFormulario($cotizacion);
         // dd($bloqueado);
 
         $categorias = \App\Models\CategoriasGastos::orderBy('categoria')->get();
@@ -1638,208 +1611,37 @@ $this->CotizacionesService->procesarDocumento(
 
     public function update(Request $request, $id) //refactor para full
     {
-
-
-        $idEmpresa = auth()->user()->id_empresa;
-        $Contenedores = $request->Contenedores;
-        $referencia_full = null;
-        if ($request->TipoCotizacion == "Full") {
-            $cotizaciones = Cotizaciones::where('id', $id)->first();
-            $referencia_full = $cotizaciones->referencia_full;
-        }
-        DB::beginTransaction();
-        // crear priemro el viaje que sera nuestra representacion
-
-        $viaje = $this->resolverViajeDesdeRequest($request, $id);
-
-        //Primero validar si el contenedor existe
-
-
-
-  $retAuto = $request->boolean('retencion_automatica');
-
-
-        foreach ($Contenedores as $contenedor) {
-
-            $numContenedor = str_replace(' ', '', $contenedor['num_contenedor']);
-
-            if ($request->TipoCotizacion == "Full") {
-                $cotizacion = Cotizaciones::where('referencia_full', $referencia_full)->where('jerarquia', $contenedor['jerarquia'])->first();
-                $id = $cotizacion->id;
-            }
-
-            $contenedorExistente = DocumCotizacion::where('num_contenedor', $numContenedor)
-                                               // ->where('id_empresa', $idEmpresa)
-                                                ->where('id_cotizacion', '!=', $id)
-                                                ->first();
-
-            if ($contenedorExistente) {
-                return response()->json(["Titulo" => "Contenedor $numContenedor creado previamente", "Mensaje" => "El contenedor ya existe en la empresa", "TMensaje" => "warning"]);
-            }
-
-            $doc_cotizaciones = DocumCotizacion::where('id_cotizacion', '=', $id)->first();
-            $doc_cotizaciones->num_contenedor = $numContenedor;
-            $doc_cotizaciones->terminal = $contenedor['terminal'];
-            $doc_cotizaciones->num_autorizacion = $contenedor['num_autorizacion'];
-            $doc_cotizaciones->num_boleta_liberacion = $contenedor['num_boleta_liberacion'] || '';
-            $doc_cotizaciones->num_doda = $contenedor['num_doda'];
-            $doc_cotizaciones->num_carta_porte = $contenedor['num_carta_porte'];
-            $doc_cotizaciones->fecha_boleta_vacio = $contenedor['fecha_boleta_vacio'];
-            $doc_cotizaciones->ccp = $contenedor['ccp'];
-            $doc_cotizaciones->cima = $contenedor['cima'];
-            $doc_cotizaciones->update();
-
-            $cotizaciones = Cotizaciones::where('id', '=', $id)->first();
-            $cotizaciones->id_cliente = $request->id_cliente;
-            $cotizaciones->id_subcliente = $request->id_subcliente;
-            $cotizaciones->origen = $request->origen;
-            $cotizaciones->destino = $request->destino;
-            $cotizaciones->direccion_entrega = $contenedor['direccion_entrega'];
-            $cotizaciones->uso_recinto = ($request->text_recinto == 'recinto-si') ? 1 : 0;
-            $cotizaciones->direccion_recinto = $request->direccion_recinto ;
-
-            $cotizaciones->fecha_modulacion = $contenedor['fecha_modulacion'];
-            $cotizaciones->fecha_entrega = $contenedor['fecha_entrega'];
-
-            $cotizaciones->tamano = $contenedor['tamano'];
-            try {
-                $datosPesoContUpd = $this->validarYCalcularPesoSobrepeso($contenedor['peso_contenedor'] ?? null, $request->peso_reglamentario ?? 22);
-            } catch (\InvalidArgumentException $e) {
-                DB::rollBack();
-                return response()->json([
-                    "Titulo" => "Peso de Contenedor inválido",
-                    "Mensaje" => $e->getMessage(),
-                    "TMensaje" => "warning",
-                ]);
-            }
-            $cotizaciones->peso_contenedor = $datosPesoContUpd['peso_contenedor'];
-
-            $cotizaciones->bloque = $contenedor['bloque'];
-            $cotizaciones->bloque_hora_i = $contenedor['bloque_hora_i'];
-            $cotizaciones->bloque_hora_f = $contenedor['bloque_hora_f'];
-            $cotizaciones->peso_reglamentario = $request->peso_reglamentario;
-            $cotizaciones->fecha_eir = $contenedor['fecha_eir'];
-
-            //validacion nueva de si el usuario tiene editando informacion y otro usuario entra a colocar valores y este usuario guarda, remplaza los valores.
-
-            $verificarCobroAnterior = $cotizaciones->restante;
-
-            $cotizaciones->precio_viaje = $request->precio_viaje;
-            $cotizaciones->maniobra = $request->maniobra;
-            $cotizaciones->otro = $request->otro;
-            $cotizaciones->iva = $request->iva;
-            $cotizaciones->retencion = $request->retencion;
-            $cotizaciones->burreo = $request->burreo;
-            $cotizaciones->estadia = $request->estadia;
-            $cotizaciones->base_factura = $request->base_factura;
-            $cotizaciones->base_taref = $request->base_taref;
-            $cotizaciones->sobrepeso = $datosPesoContUpd['sobrepeso'];
-            $cotizaciones->precio_sobre_peso = $request->precioSobrePeso;
-            //coordenadas para comparar
-            $cotizaciones->total = $request->total;
-            $cotizaciones->latitud =  $request->latitud;
-            $cotizaciones->longitud = $request->longitud;
-            $cotizaciones->direccion_mapa = $request->direccion_mapa;
-
-            $cotizaciones->retencion_automatica = $retAuto;
-            if ($request->has('observaciones_edo_cuenta')) {
-                $cotizaciones->observaciones_edo_cuenta = $request->observaciones_edo_cuenta;
-            }
-
-            /* if ($request->hasFile("carta_porte")) {
-                 $file = $request->file('carta_porte');
-                 $path = public_path() . '/cotizaciones/cotizacion'. $id;
-                 $fileName = uniqid() . $file->getClientOriginalName();
-                 $file->move($path, $fileName);
-                 $cotizaciones->carta_porte = $fileName;
-
-                 //Notificamos al cliente que se ha adjuntado el PDF de Carta Porte
-
-                 event(new \App\Events\GenericNotificationEvent([$cotizaciones->cliente->correo],'Se cargó Carta Porte: '.$doc_cotizaciones->num_contenedor,'Hola, tu transportista cargó el documento "Carta Porte" del contenedor '.$doc_cotizaciones->num_contenedor));
-             }
-
-*/
-
-
-            $cobrado = $cotizaciones->cobros()->sum('monto');
-            $total =  $request->total;
-
-            $cotizaciones->restante = $total - $cobrado;
-
-            $cotizaciones->latitud =  $request->latitud;
-            $cotizaciones->longitud = $request->longitud;
-            $cotizaciones->direccion_mapa = $request->direccion_mapa;
-            $cotizaciones->motivo_demora = $verificarCobroAnterior; //solo para ir viendo cambien en pruebas
-
-
-            $asignacion = Asignaciones::where('id_contenedor', $doc_cotizaciones->id)->first();
-            if (!is_null($asignacion)) {
-                $pagado = $cotizaciones->pagos()->sum('monto');
-                $totalPagadopro =  $request->get('total_proveedor');
-
-                //  dd($totalPagadopro, $pagado);
-                $cotizaciones->prove_restante =  $totalPagadopro - $pagado;
-
-                $asignacion->precio = $request->get('precio_proveedor');
-                $asignacion->burreo = $request->get('burreo_proveedor');
-                $asignacion->maniobra = $request->get('maniobra_proveedor');
-                $asignacion->estadia = $request->get('estadia_proveedor');
-                $asignacion->otro = $request->get('otro_proveedor');
-                $asignacion->sobrepeso_proveedor = $request->get('sobrepeso_proveedor');
-                $asignacion->total_tonelada = $request->get('total_tonelada');
-                $asignacion->base1_proveedor = $request->get('base1_proveedor');
-                $asignacion->base2_proveedor = $request->get('base2_proveedor');
-
-                $asignacion->iva = $request->get('iva_proveedor');
-                $asignacion->retencion = $request->get('retencion_proveedor');
-                $asignacion->total_proveedor = $request->get('total_proveedor');
-                if ($request->filled('id_proveedor')) {
-                    $asignacion->id_proveedor = $request->id_proveedor;
-                }
-
-                $asignacion->update();
-            }
-            if ($request->filled('id_proveedor')) {
-                $cotizaciones->id_proveedor = $request->id_proveedor;
-            }
-
-            $cotizaciones->update();
-
-
-
-
-            $viaje->cotizaciones()->syncWithoutDetaching([$cotizaciones->id]);
-
-        }
-
-
-
-        $this->CostosService->syncDesdeRequest($viaje, $request);
-
-        // Contabilizar provisión contable automática del viaje (CxC vs Ingresos por fletes)
         try {
-            if ($request->TipoCotizacion == "Full" && !empty($referencia_full)) {
-                $cotizacionesFull = Cotizaciones::where('referencia_full', $referencia_full)->get();
-                foreach ($cotizacionesFull as $cotFull) {
-                    $this->CotizacionesService->contabilizarProvisionViaje($cotFull);
-                }
-            } else {
-                $cotizacionSingle = Cotizaciones::find($id);
-                if ($cotizacionSingle) {
-                    $this->CotizacionesService->contabilizarProvisionViaje($cotizacionSingle);
-                }
-            }
-        } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning("No se pudo generar póliza contable para cotización #{$id}: " . $e->getMessage());
+            $resultado = $this->CotizacionesService->actualizarCotizacionDesdeEdit(
+                (int) $id,
+                $request->all(),
+                $request->boolean('retencion_automatica')
+            );
+
+            return response()->json($resultado);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json([
+                'Titulo' => 'Peso de Contenedor inválido',
+                'Mensaje' => $e->getMessage(),
+                'TMensaje' => 'warning',
+            ]);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'Titulo' => 'Validación de cotización',
+                'Mensaje' => $e->getMessage(),
+                'TMensaje' => 'warning',
+            ]);
+        } catch (\Throwable $t) {
+            Log::error("Error al actualizar cotización #{$id}: " . $t->getMessage(), [
+                'trace' => $t->getTraceAsString(),
+            ]);
+
+            return response()->json([
+                'Titulo' => 'Error al actualizar',
+                'Mensaje' => 'No fue posible guardar los cambios: ' . $t->getMessage(),
+                'TMensaje' => 'error',
+            ], 500);
         }
-
-        DB::commit();
-
-        return response()->json([
-                                    "Titulo" => "Datos actualizados correctamente",
-                                    "Mensaje" => "Los datos del viaje se han actualizado correctamente",
-                                    "TMensaje" => "info"
-                                ]);
     }
 
 

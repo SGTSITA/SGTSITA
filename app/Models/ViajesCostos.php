@@ -76,10 +76,43 @@ class ViajesCostos extends Model
         return $this->monto_cobrado >= $this->monto;
     }
     public function scopeTieneValores($query)
-{
-    return $query->where(function ($q) {
-        $q->whereNotNull('monto')
-            ->where('monto', '>', 0);
-    });
-}
+    {
+        return $query->where(function ($q) {
+            $q->whereNotNull('monto')
+                ->where('monto', '>', 0);
+        });
+    }
+
+    /**
+     * Provee referencia (número(s) de contenedor) y empresa_id para ActivityLog / Auditoría.
+     */
+    public function getAuditoriaData($old = [], $new = []): array
+    {
+        $viaje = $this->viaje()->with(['cotizaciones.DocCotizacion'])->first();
+
+        if (!$viaje) {
+            return [
+                'referencia' => $this->id ?? ($new['id'] ?? $old['id'] ?? null),
+                'empresa_id' => auth()->user()?->id_empresa ?? null,
+            ];
+        }
+
+        $cotizaciones = $viaje->cotizaciones;
+        $contenedores = $cotizaciones
+            ->map(fn ($cot) => $cot->DocCotizacion?->num_contenedor)
+            ->filter()
+            ->unique()
+            ->values();
+
+        $empresaId = $cotizaciones->first()?->id_empresa
+            ?? auth()->user()?->id_empresa
+            ?? null;
+
+        return [
+            'referencia' => $contenedores->isNotEmpty()
+                ? $contenedores->implode(' / ')
+                : ($this->id ?? null),
+            'empresa_id' => $empresaId,
+        ];
+    }
 }

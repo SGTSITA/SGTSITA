@@ -14,6 +14,8 @@ class AuditObserver
         'created_at',
         'remember_token',
         'password',
+        'editing_by',
+        'editing_at',
     ];
 
     private function normalize($data)
@@ -58,7 +60,7 @@ class AuditObserver
 
     public function deleted(Model $model)
     {
-        $this->log('deletedd', $model, $model->getOriginal(), $model->getAttributes());
+        $this->log('deleted', $model, $model->getOriginal(), []);
     }
 
     protected function log($action, Model $model, $old, $new)
@@ -86,7 +88,9 @@ class AuditObserver
         $oldNormalized = $this->normalize($old);
         $newNormalized = $this->normalize($new);
 
-        $cambios = array_diff_assoc($newNormalized, $oldNormalized);
+        $cambios = $action === 'deleted'
+            ? array_diff_assoc($oldNormalized, $newNormalized)
+            : array_diff_assoc($newNormalized, $oldNormalized);
 
         //dd($cambios);
 
@@ -104,7 +108,7 @@ class AuditObserver
         ? json_encode(array_keys($cambios))
         : null,
 
-    'empresa_id' => $model->empresa_id ?? $model->id_empresa ?? auth()->user()?->id_empresa ?? null,
+    'empresa_id' => $model->empresa_id ?? $model->id_empresa ?? $referencia['empresa_id'] ?? auth()->user()?->id_empresa ?? null,
 
     'referencia' =>  $referencia['referencia'] ?? null,
 
