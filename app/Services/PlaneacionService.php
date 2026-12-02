@@ -343,29 +343,30 @@ class PlaneacionService
             }
         }
 
-        // Validación de documentos
-        $isCima = !empty($contenedor->cima);
+        // Validación de documentos (reutilizando resolverDocumentosViaje)
+        $docsViaje = $this->resolverDocumentosViaje($cotizaciones, $contenedor);
+        $isCima = !empty($docsViaje['cima']);
         $missingDocs = [];
 
-        if (empty($contenedor->doc_ccp)) {
+        if (empty($docsViaje['doc_ccp'])) {
             $missingDocs[] = "Carta Porte (CCP)";
         }
-        if (empty($contenedor->doda)) {
+        if (empty($docsViaje['doda'])) {
             $missingDocs[] = "DODA";
         }
-        if (empty($contenedor->boleta_liberacion)) {
+        if (empty($docsViaje['boleta_liberacion'])) {
             $missingDocs[] = "Boleta de Liberación";
         }
-        if (!$isCima && empty($contenedor->doc_eir)) {
+        if (!$isCima && empty($docsViaje['doc_eir'])) {
             $missingDocs[] = "EIR";
         }
-        if (empty($cotizaciones->carta_porte)) {
+        if (empty($docsViaje['carta_porte'])) {
             $missingDocs[] = "Carta Porte PDF";
         }
-        if (empty($cotizaciones->carta_porte_xml)) {
+        if (empty($docsViaje['carta_porte_xml'])) {
             $missingDocs[] = "Carta Porte XML";
         }
-        if (empty($cotizaciones->img_boleta)) {
+        if (empty($docsViaje['boleta_vacio'])) {
             $missingDocs[] = "Boleta de Vacío";
         }
 
@@ -1640,5 +1641,238 @@ class PlaneacionService
                 'id_asignacion' => $asignaciones->id,
             ];
         });
+    }
+
+    /**
+     * Consolida los documentos de un contenedor combinando docum_cotizacion y cotizaciones
+     * (donde residen carta_porte, carta_porte_xml e img_boleta).
+     */
+    public function resolverDocumentosViaje(?Cotizaciones $cotizacion, ?DocumCotizacion $docCotizacion): array
+    {
+        $normalizarValor = static function ($valor) {
+            if ($valor === null || $valor === false) {
+                return null;
+            }
+            $texto = trim((string) $valor);
+            if ($texto === '' || strtolower($texto) === 'no' || $texto === '0') {
+                return null;
+            }
+
+            return $texto;
+        };
+
+        $docs = $docCotizacion ? $docCotizacion->toArray() : [];
+
+        $cartaPorte = $normalizarValor($cotizacion?->carta_porte ?? null);
+        $cartaPorteXml = $normalizarValor($cotizacion?->carta_porte_xml ?? null);
+        $boletaVacio = $normalizarValor($cotizacion?->img_boleta ?? null)
+            ?? $normalizarValor($docCotizacion?->boleta_vacio ?? null);
+
+        $docs['boleta_liberacion'] = $normalizarValor($docCotizacion?->boleta_liberacion ?? null);
+        $docs['doc_ccp'] = $normalizarValor($docCotizacion?->doc_ccp ?? null);
+        $docs['doda'] = $normalizarValor($docCotizacion?->doda ?? null);
+        $docs['doc_eir'] = $normalizarValor($docCotizacion?->doc_eir ?? null);
+        $docs['cima'] = $docCotizacion?->cima ?? 0;
+        $docs['boleta_vacio'] = $boletaVacio;
+        $docs['carta_porte'] = $cartaPorte;
+        $docs['carta_porte_xml'] = $cartaPorteXml;
+
+        return $docs;
+    }
+
+    /**
+     * Obtiene la información detallada de un viaje para el modal de los tableros
+     * de planeación (/planeaciones y MEC board-viajes), consolidando documentos
+     * desde docum_cotizacion y cotizaciones.
+     */
+    public function obtenerInfoViaje(int $idContenedor): array
+    {
+        $asignaciones = Asignaciones::where('id_contenedor', '=', $idContenedor)->first();
+        $docCotizacion = DocumCotizacion::where('id', '=', $idContenedor)->first();
+        $cotizacion = $docCotizacion ? Cotizaciones::where('id', '=', $docCotizacion->id_cotizacion)->first() : null;
+
+        $documentos = Cotizaciones::query()
+            ->where('docum_cotizacion.id', $idContenedor)
+            ->join('docum_cotizacion', 'cotizaciones.id', '=', 'docum_cotizacion.id_cotizacion')
+            ->leftJoin('asignaciones', 'docum_cotizacion.id', '=', 'asignaciones.id_contenedor')
+            ->leftJoin('empresas as em', 'em.id', '=', 'asignaciones.id_empresa')
+            ->leftJoin('empresas as emc', 'emc.id', '=', 'cotizaciones.id_empresa')
+            ->leftJoin('clients', 'cotizaciones.id_cliente', '=', 'clients.id')
+            ->leftJoin('equipos', 'asignaciones.id_camion', '=', 'equipos.id')
+            ->leftJoin('equipos as chasis', 'asignaciones.id_chasis', '=', 'chasis.id')
+            ->leftJoin('operadores', 'operadores.id', '=', 'asignaciones.id_operador')
+            ->leftJoin('proveedores', 'proveedores.id', '=', 'asignaciones.id_proveedor')
+            ->select(
+                'asignaciones.id as asignacionId',
+                'asignaciones.password_temporal',
+                'cotizaciones.id',
+                'clients.nombre as cliente',
+                'docum_cotizacion.num_contenedor',
+                'docum_cotizacion.doc_ccp',
+                'docum_cotizacion.cima',
+                'docum_cotizacion.boleta_liberacion',
+                'docum_cotizacion.doda',
+                'cotizaciones.referencia_full',
+                'cotizaciones.carta_porte',
+                'cotizaciones.carta_porte_xml',
+                'cotizaciones.img_boleta AS boleta_vacio',
+                'docum_cotizacion.doc_eir',
+                'asignaciones.id_proveedor',
+                'asignaciones.fecha_inicio',
+                'asignaciones.fecha_fin',
+                'equipos.placas as placas_camion',
+                'equipos.id_equipo as id_equipo_camion',
+                'equipos.marca as marca_camion',
+                'equipos.imei as imei_camion',
+                'chasis.id_equipo as id_equipo_chasis',
+                'chasis.placas as placas_chasis',
+                'chasis.imei as imei_chasis',
+                'operadores.nombre as operador',
+                'operadores.nombre as nombre_operador',
+                'proveedores.nombre as nombre_proveedor',
+                'operadores.telefono as beneficiario_telefono',
+                'operadores.telefono as telefono_operador',
+                'cotizaciones.tipo_viaje',
+                'cotizaciones.cp_contacto_entrega',
+                'em.nombre as nombre_empresa_asignacion',
+                'emc.nombre as nombre_empresa_cotizacion',
+                DB::raw("COALESCE(em.nombre, emc.nombre, 'Transporte Propio') as Empresa"),
+                DB::raw("CASE WHEN asignaciones.id_proveedor IS NULL THEN COALESCE(em.nombre, emc.nombre, 'Transporte Propio') ELSE proveedores.nombre END as transportista_nombre"),
+                DB::raw("CASE WHEN asignaciones.id_proveedor IS NULL THEN 'Propio' ELSE 'Subcontratado' END as tipo_contrato"),
+                'cotizaciones.estatus',
+                'asignaciones.ruta_coordenadas'
+            )
+            ->get();
+
+        $docFirst = $documentos->first();
+        if ($docFirst && $asignaciones) {
+            if (empty($docFirst->operador) && $asignaciones->Operador) {
+                $docFirst->operador = $asignaciones->Operador->nombre;
+                $docFirst->nombre_operador = $asignaciones->Operador->nombre;
+            }
+            if (empty($docFirst->beneficiario_telefono) && $asignaciones->Operador) {
+                $docFirst->beneficiario_telefono = $asignaciones->Operador->telefono;
+                $docFirst->telefono_operador = $asignaciones->Operador->telefono;
+            }
+            if (empty($docFirst->marca_camion) && $asignaciones->Camion) {
+                $docFirst->marca_camion = $asignaciones->Camion->marca;
+            }
+            if (empty($docFirst->imei_camion) && $asignaciones->Camion) {
+                $docFirst->imei_camion = $asignaciones->Camion->imei;
+            }
+            if (empty($docFirst->imei_chasis) && $asignaciones->Chasis) {
+                $docFirst->imei_chasis = $asignaciones->Chasis->imei;
+            }
+            if (empty($docFirst->nombre_proveedor) && $asignaciones->Proveedor) {
+                $docFirst->nombre_proveedor = $asignaciones->Proveedor->nombre;
+            }
+        }
+
+        $documentosConsolidados = $this->resolverDocumentosViaje($cotizacion, $docCotizacion);
+
+        if ($docFirst) {
+            $docFirst->boleta_vacio = $documentosConsolidados['boleta_vacio'];
+            $docFirst->carta_porte = $documentosConsolidados['carta_porte'];
+            $docFirst->carta_porte_xml = $documentosConsolidados['carta_porte_xml'];
+        }
+
+        $waText = '';
+        if ($asignaciones) {
+            if (!empty($asignaciones->mensaje_compartido)) {
+                $waText = $asignaciones->mensaje_compartido;
+            } elseif ($cotizacion) {
+                $waText = $this->construirMensajeWhatsApp($cotizacion, $asignaciones);
+            }
+        }
+
+        $dieselPrecarga = null;
+        if ($asignaciones || $docCotizacion || $cotizacion) {
+            $idAsig = $asignaciones?->id;
+            $idDoc = $docCotizacion?->id;
+            $idCot = $cotizacion?->id;
+
+            $gastoDiesel = Gasto::where(function ($q) use ($idAsig, $idDoc, $idCot) {
+                if ($idAsig) {
+                    $q->where('origen_legacy_id', $idAsig)
+                        ->orWhereHas('imputaciones', function ($imp) use ($idAsig) {
+                            $imp->where('imputable_type', Asignaciones::class)
+                                ->where('imputable_id', $idAsig);
+                        });
+                }
+                if ($idCot) {
+                    $q->orWhere('origen_cotizacion_id', $idCot);
+                }
+                $q->orWhereHas('vinculos', function ($v) use ($idAsig, $idDoc, $idCot) {
+                    $v->where(function ($vQ) use ($idAsig, $idDoc, $idCot) {
+                        if ($idAsig) {
+                            $vQ->where(function ($sq) use ($idAsig) {
+                                $sq->where('vinculable_type', Asignaciones::class)
+                                    ->where('vinculable_id', $idAsig);
+                            });
+                        }
+                        if ($idDoc) {
+                            $vQ->orWhere(function ($sq) use ($idDoc) {
+                                $sq->where('vinculable_type', DocumCotizacion::class)
+                                    ->where('vinculable_id', $idDoc);
+                            });
+                        }
+                        if ($idCot) {
+                            $vQ->orWhere(function ($sq) use ($idCot) {
+                                $sq->where('vinculable_type', Cotizaciones::class)
+                                    ->where('vinculable_id', $idCot);
+                            });
+                        }
+                    });
+                });
+            })
+            ->where(function ($q) {
+                $q->where('concepto', 'like', '%diesel%')
+                    ->orWhere('concepto', 'like', '%diésel%')
+                    ->orWhere('concepto', 'like', '%GDI02%')
+                    ->orWhere('origen_legacy', 'like', '%Diesel%')
+                    ->orWhere('origen_legacy', 'like', '%GDI02%');
+            })
+            ->where(function ($q) {
+                $q->where('es_precarga_combustible', true)
+                    ->orWhereNotNull('origen_contenedor_num')
+                    ->orWhereNotNull('historial_reasignaciones');
+            })
+            ->first();
+
+            if ($gastoDiesel) {
+                $historial = is_array($gastoDiesel->historial_reasignaciones)
+                    ? $gastoDiesel->historial_reasignaciones
+                    : (json_decode($gastoDiesel->historial_reasignaciones, true) ?? []);
+
+                $origenContenedor = $gastoDiesel->origen_contenedor_num;
+                if (empty($origenContenedor) && !empty($historial)) {
+                    $origenContenedor = $historial[0]['contenedor'] ?? null;
+                }
+
+                $dieselPrecarga = [
+                    'monto' => $gastoDiesel->monto_total,
+                    'monto_formateado' => '$' . number_format($gastoDiesel->monto_total, 2),
+                    'historial' => $historial,
+                    'origen_contenedor' => $origenContenedor ?: 'Viaje previo',
+                    'origen_contenedor_num' => $origenContenedor ?: 'Viaje previo',
+                    'es_activa' => (bool) $gastoDiesel->es_precarga_combustible,
+                ];
+            }
+        }
+
+        return [
+            'nombre' => ($asignaciones?->id_proveedor == null) ? $asignaciones?->Operador?->nombre : $asignaciones?->Proveedor?->nombre,
+            'tipo' => 'Viaje ' . ($docFirst?->tipo_contrato ?? ''),
+            'cotizacion' => $cotizacion,
+            'cliente' => $cotizacion?->Cliente,
+            'subcliente' => $cotizacion?->Subcliente,
+            'documentos' => $docFirst,
+            'documents' => $documentosConsolidados,
+            'password_temporal' => null,
+            'data' => $docFirst,
+            'wa_text' => $waText,
+            'asignacion_id' => $asignaciones?->id,
+            'diesel_precarga' => $dieselPrecarga,
+        ];
     }
 }
