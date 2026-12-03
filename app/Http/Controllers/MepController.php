@@ -2,235 +2,222 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-
 use App\Models\Empresas;
-use App\Models\Proveedor;
-use App\Models\Asignaciones;
-use App\Models\Cotizaciones;
-use App\Models\Equipo;
-use App\Models\Operador;
 use App\Models\GpsCompany;
+use App\Models\User;
+use App\Services\MepService;
+use App\Services\UbicacionService;
+use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 
 class MepController extends Controller
 {
-    public function index(){
-        $empresas = Empresas::get();
-        
-        $gpsCompanies = GpsCompany::orderBy('nombre')->get();
-        return view('mep.viajes.index', compact('empresas','gpsCompanies'));
+    protected MepService $mepService;
+    protected UbicacionService $ubicacionService;
+
+    public function __construct(MepService $mepService, UbicacionService $ubicacionService)
+    {
+        $this->mepService = $mepService;
+        $this->ubicacionService = $ubicacionService;
     }
 
-    public function getCatalogosMep(Request $request){
-        $unidades = Equipo::where('id_empresa',auth()->user()->id_empresa)->get();
-        $operadores = Operador::where('id_empresa',auth()->user()->id_empresa)->get();
+    public function index()
+    {
+        $empresas = Empresas::get();
+        $gpsCompanies = GpsCompany::orderBy('nombre')->get();
+        $user = User::find(auth()->id());
+        $proveedorId = $user?->proveedores()->pluck('proveedor_id')->first();
+        return view('mep.viajes.index', compact('empresas', 'gpsCompanies', 'proveedorId'));
+    }
 
-        return response()->json(["TMensaje" => "success", "unidades" => $unidades, "operadores" => $operadores]);
+    public function getCatalogosMep(Request $request)
+    {
+        $data = $this->mepService->getCatalogosMep(auth()->user());
+        return response()->json($data);
     }
 
     public function getCotizacionesList()
     {
-        $empresa = Empresas::where('id',auth()->user()->id_empresa)->first();
-        $proveedor = Proveedor::where('rfc',$empresa->rfc)->get()->pluck('id');
-        $contenedoresAsignados = Asignaciones::whereIn('id_proveedor',$proveedor)->get()->pluck('id_contenedor');
-
-        $cotizaciones = Cotizaciones::whereIn('id',$contenedoresAsignados)
-            ->where('estatus', '=', 'Aprobada')
-            ->where('estatus_planeacion', '=', 1)
-            ->where('jerarquia', "!=",'Secundario')
-            ->orderBy('created_at', 'desc')
-            ->with(['cliente', 'DocCotizacion.Asignaciones'])
-            ->get()
-            ->map(function ($cotizacion) {
-                $contenedor = $cotizacion->DocCotizacion ? $cotizacion->DocCotizacion->num_contenedor : 'N/A';
-
-                // Si es tipo 'Full', buscamos la secundaria para obtener su contenedor
-                if (!is_null($cotizacion->referencia_full)) {
-                    $secundaria = Cotizaciones::where('referencia_full', $cotizacion->referencia_full)
-                        ->where('jerarquia', 'Secundario')
-                        ->with('DocCotizacion.Asignaciones')
-                        ->first();
-
-                    if ($secundaria && $secundaria->DocCotizacion) {
-                        $contenedor .= ' ' . $secundaria->DocCotizacion->num_contenedor;
-                    }
-                }
-
-                return [
-                    'id' => $cotizacion->id,
-                    'cliente' => $cotizacion->cliente ? $cotizacion->cliente->nombre : 'N/A',
-                    'origen' => $cotizacion->origen,
-                    'destino' => $cotizacion->destino,
-                    'contenedor' => $contenedor,
-                    'estatus' => $cotizacion->estatus,
-                    'coordenadas' => optional($cotizacion->DocCotizacion)->Asignaciones ? 'Ver' : '',
-                    'id_asignacion' => optional($cotizacion->DocCotizacion)->Asignaciones->id ?? null,
-                    'edit_url' => route('edit.cotizaciones', $cotizacion->id),
-                    'tipo' => (!is_null($cotizacion->referencia_full)) ? 'Full' : 'Sencillo'
-                ];
-            });
-
+        $cotizaciones = $this->mepService->getCotizacionesList(auth()->user()->id_empresa);
         return response()->json(['list' => $cotizaciones]);
     }
 
     public function getCotizacionesFinalizadas()
     {
-        $empresa = Empresas::where('id',auth()->user()->id_empresa)->first();
-        $proveedor = Proveedor::where('rfc',$empresa->rfc)->get()->pluck('id');
-        $contenedoresAsignados = Asignaciones::whereIn('id_proveedor',$proveedor)->get()->pluck('id_contenedor');
-
-        $cotizaciones = Cotizaciones::whereIn('id',$contenedoresAsignados)
-            ->where('estatus', 'Finalizado')
-            ->where('jerarquia', "!=",'Secundario')
-            ->orderBy('created_at', 'desc')
-            ->with([
-                'Cliente',
-                'DocCotizacion.Asignaciones'
-            ])
-            ->get()
-            ->map(function ($cotizacion) {
-                $contenedor = $cotizacion->DocCotizacion ? $cotizacion->DocCotizacion->num_contenedor : 'N/A';
-
-                // Si es tipo 'Full', buscamos la secundaria para obtener su contenedor
-                if (!is_null($cotizacion->referencia_full)) {
-                    $secundaria = Cotizaciones::where('referencia_full', $cotizacion->referencia_full)
-                        ->where('jerarquia', 'Secundario')
-                        ->with('DocCotizacion.Asignaciones')
-                        ->first();
-
-                    if ($secundaria && $secundaria->DocCotizacion) {
-                        $contenedor .= ' ' . $secundaria->DocCotizacion->num_contenedor;
-                    }
-                }
-
-                return [
-                    'id' => $cotizacion->id,
-                    'cliente' => $cotizacion->Cliente ? $cotizacion->Cliente->nombre : 'N/A',
-                    'origen' => $cotizacion->origen,
-                    'destino' => $cotizacion->destino,
-                    'contenedor' => $contenedor,
-                    'estatus' => $cotizacion->estatus,
-                    'coordenadas' => optional($cotizacion->DocCotizacion)->Asignaciones ? 'Ver' : 'N/A',
-                    'id_asignacion' => optional($cotizacion->DocCotizacion)->Asignaciones->id ?? null,
-                    'edit_url' => route('edit.cotizaciones', $cotizacion->id),
-                    'pdf_url' => route('pdf.cotizaciones', $cotizacion->id),
-                    'tipo' => (!is_null($cotizacion->referencia_full)) ? 'Full' : 'Sencillo'
-                ];
-            });
-
+        $cotizaciones = $this->mepService->getCotizacionesFinalizadas(auth()->user()->id_empresa);
         return response()->json(['list' => $cotizaciones]);
     }
 
-    public function validarEquiposEmpresa($numUnidad, $imei, $placas, $serie, $provGps, $tipoEquipo){
-        $unidad = Equipo::where('id_empresa',auth()->user()->id_empresa)->where('id_equipo',$numUnidad);
-        if(!$unidad->exists()){
-            $unidad = new Equipo;
-            $unidad->id_equipo = $numUnidad;
-            $unidad->imei = $imei;
-            $unidad->placas = $placas;
-            $unidad->num_serie = $serie;
-            $unidad->gps_company_id = $provGps;
-            $unidad->tipo = $tipoEquipo;
-            $unidad->save();
-        }else{
-            $unidad = $unidad->first();
-            $unidad->imei = $imei;
-            $unidad->placas = $placas;
-            $unidad->num_serie = $serie;
-            $unidad->gps_company_id = $provGps;
-            $unidad->update();
-        }
-
-        return $unidad->id;
+    public function validarEquiposEmpresa($numUnidad, $imei, $placas, $serie, $provGps, $tipoEquipo, $idEquipoUnico = null)
+    {
+        return $this->mepService->validarEquiposEmpresa(
+            $numUnidad,
+            $imei,
+            $placas,
+            $serie,
+            $provGps,
+            $tipoEquipo,
+            $idEquipoUnico,
+            auth()->user()
+        );
     }
 
-    public function asignarOperador(Request $r){
-        $formData = $r->formData;
-
-        //Verificar operador
-        $operador = Operador::where('id_empresa',auth()->user()->id_empresa)->where('nombre',$formData['txtOperador']);
-        if(!$operador->exists()){
-            $operador = new Operador;
-            $operador->nombre = $formData['txtOperador'];
-            $operador->telefono = $formData['txtTelefono'];
-            $operador->save();
-        }else{
-            $operador = $operador->first();
-            $operador->telefono = $formData['txtTelefono'];
-            $operador->update();
-        }
-
-        $idOperador = $operador->id;
-
-        //TractoCamion
-       // $idUnidad = self::validarEquiposEmpresa($formData['txtNumUnidad'], $formData['txtImei'],$formData['txtPlacas'],$formData['txtSerie'],$formData['selectGPS'],'Tractos / Camiones');
-        $unidad = Equipo::where('id_empresa',auth()->user()->id_empresa)->where('id_equipo',$formData['txtNumUnidad']);
-        
-        if(!$unidad->exists()){
-            $unidad = new Equipo;
-            $unidad->id_equipo = $formData['txtNumUnidad'];
-            $unidad->imei = $formData['txtImei'];
-            $unidad->placas = $formData['txtPlacas'];
-            $unidad->num_serie = $formData['txtSerie'];
-            $unidad->gps_company_id = $formData['selectGPS'];
-            $unidad->tipo = 'Tractos / Camiones';
-            $unidad->save();
-
-        }else{
-            $unidad = $unidad->first();
-            $unidad->imei = $formData['txtImei'];
-            $unidad->placas = $formData['txtPlacas'];
-            $unidad->num_serie = $formData['txtSerie'];
-            $unidad->gps_company_id = $formData['selectGPS'];
-            $unidad->update();
-        }
-
-        $idunidad = $unidad->id;
-        //Chasis / Plataforma
-        $idChasisA = self::validarEquiposEmpresa($formData['txtNumChasisA'], $formData['txtImeiChasisA'],$formData['txtPlacasA'],'',$formData['selectChasisAGPS'],'Chasis / Plataforma');
-        $idChasisB = self::validarEquiposEmpresa($formData['txtNumChasisB'], $formData['txtImeiChasisB'],$formData['txtPlacasB'],'',$formData['selectChasisBGPS'],'Chasis / Plataforma');
-
-
-        $idContenedor = $r->input('idContenedor');
-        $asignacion = Asignaciones::where('id_contenedor',$idContenedor);
-
-        if($asignacion->exists()){
-           // $asignacion1 = $asignacion->first();
-            $asignacion->update([
-                "id_operador"=>$idOperador,
-                "id_camion" => $idunidad, 
-                "id_chasis" => $idChasisA, 
-                "id_chasis2" => $idChasisB
-            ]);
-
-            return response()->json(["TMensaje" => "success", "Titulo" => "Actualizado correctamente","Mensaje" => "Los datos fueron modificados con exito"]);
-
-        }else{
-            $fecha = date('Y-m-d');
-            $asignacion = new Asignaciones;
-            $asignacion->id_empresa = auth()->user()->id_empresa;
-            $asignacion->id_contenedor = $idContenedor;
-            $asignacion->id_camion = $idunidad;
-            $asignacion->id_chasis = $idChasisA;
-            $asignacion->id_chasis2 = $idChasisB;
-            $asignacion->id_operador = $idOperador;
-            $asignacion->fecha_inicio  = $fecha;
-            $asignacion->fecha_fin = $fecha;
-            $asignacion->fehca_inicio_guard = $fecha;
-            $asignacion->fehca_fin_guard = $fecha;
-            $asignacion->save();
-
-            Cotizaciones::where('id',$idContenedor)->update(['estatus_planeacion' => 1]);
-        }
-        //$idAsignacion = $contenedor['id_asignacion'];
-
-        //Asignaciones::where('id',$idAsignacion)->update(["id_operador"=>$idOperador,"id_camion" => $idunidad]);
-        return response()->json(["TMensaje" => "success", "Titulo" => "Se ha realizado la asignacion correctamente","Mensaje" => ""]);
+    public function asignarOperador(Request $r)
+    {
+        $res = $this->mepService->asignarOperador($r->formData, $r->input('idContenedor'), auth()->user());
+        return response()->json($res);
     }
 
-    public function verAsignacion(Request $request){
-        $asignacion = Asignaciones::with(['Camion', 'Chasis', 'Chasis2','Operador'])->where('id_contenedor',$request->idContenedor)->get();
-        return $asignacion;
-        
+    public function verAsignacion(Request $request)
+    {
+        $asignacion = $this->mepService->verAsignacion($request->idContenedor);
+        return response()->json($asignacion);
+    }
+
+    public function parseFecha($fecha)
+    {
+        return $this->mepService->parseFecha($fecha);
+    }
+
+    public function getUbicacionesPlanear(Request $request)
+    {
+        $equiposIds = array_values(array_filter((array) ($request->equipos ?? [])));
+        if (empty($equiposIds)) {
+            return response()->json([]);
+        }
+
+        $equipos = DB::table('equipos as e')
+            ->leftJoin('gps_company', 'e.gps_company_id', '=', 'gps_company.id')
+            ->select(
+                'e.id',
+                'e.tipo',
+                'e.id_equipo',
+                'e.placas',
+                'e.imei',
+                'e.gps_company_id',
+                'e.usar_config_global',
+                'e.credenciales_gps',
+                'e.user_id',
+                'e.id_empresa',
+                'gps_company.url as tipogps'
+            )
+            ->whereIn('e.id', $equiposIds)
+            ->get();
+
+        $itemsGps = [];
+        $resultados = [];
+
+        foreach ($equipos as $equipo) {
+            try {
+                if (empty($equipo->tipogps)) {
+                    $resultados[] = [
+                        'id' => $equipo->id,
+                        'equipo' => $equipo->id_equipo,
+                        'status' => false,
+                        'messageAp' => 'Compañía GPS no configurada',
+                        'ubicacion' => null,
+                    ];
+                    continue;
+                }
+
+                $credenciales = [];
+
+                if ($equipo->usar_config_global == 0) {
+                    if (!empty($equipo->credenciales_gps)) {
+                        try {
+                            $rawCreds = json_decode(Crypt::decryptString($equipo->credenciales_gps), true) ?? [];
+                        } catch (\Throwable $e) {
+                            $rawCreds = json_decode($equipo->credenciales_gps, true) ?? [];
+                        }
+                        if (is_array($rawCreds)) {
+                            if (isset($rawCreds[0]) && is_array($rawCreds[0]) && array_key_exists('field', $rawCreds[0])) {
+                                $credenciales = collect($rawCreds)->pluck('valor', 'field')->toArray();
+                            } else {
+                                $credenciales = $rawCreds;
+                            }
+                        }
+                    }
+                } else {
+                    $proveedorIds = [];
+                    $userActual = User::find(auth()->id());
+                    if ($userActual) {
+                        $proveedorIds = $userActual->proveedores()->pluck('proveedor_id')->toArray();
+                    }
+
+                    if (!empty($equipo->user_id)) {
+                        $userEquipo = User::find($equipo->user_id);
+                        if ($userEquipo) {
+                            $equipoProvIds = $userEquipo->proveedores()->pluck('proveedor_id')->toArray();
+                            $proveedorIds = array_unique(array_merge($proveedorIds, $equipoProvIds));
+                        }
+                    }
+
+                    $credencialesGlobal = null;
+
+                    if (!empty($proveedorIds)) {
+                        $credencialesGlobal = DB::table('gps_company_proveedores')
+                            ->whereIn('id_proveedor', $proveedorIds)
+                            ->where('id_gps_company', $equipo->gps_company_id)
+                            ->where('estado', 1)
+                            ->value('account_info');
+                    }
+
+                    if (!empty($credencialesGlobal)) {
+                        try {
+                            $raw = json_decode(Crypt::decryptString($credencialesGlobal), true) ?? [];
+                        } catch (\Throwable $e) {
+                            $raw = json_decode($credencialesGlobal, true) ?? [];
+                        }
+                        if (is_array($raw)) {
+                            if (isset($raw[0]) && is_array($raw[0]) && array_key_exists('field', $raw[0])) {
+                                $credenciales = collect($raw)->pluck('valor', 'field')->toArray();
+                            } else {
+                                $credenciales = $raw;
+                            }
+                        }
+                    }
+                }
+
+                if (empty($credenciales)) {
+                    $resultados[] = [
+                        'id' => $equipo->id,
+                        'equipo' => $equipo->id_equipo,
+                        'status' => false,
+                        'messageAp' => 'Sin credenciales GPS',
+                        'ubicacion' => null,
+                    ];
+                    continue;
+                }
+
+                $itemsGps[] = [
+                    'id' => $equipo->id,
+                    'equipo' => $equipo->id_equipo,
+                    'imei' => $equipo->imei,
+                    'placas' => $equipo->placas,
+                    'tipoGps' => $equipo->tipogps,
+                    'tipo' => $equipo->tipo,
+                    'gps_company_id' => $equipo->gps_company_id,
+                    'credenciales' => $credenciales,
+                ];
+
+            } catch (\Throwable $e) {
+                $resultados[] = [
+                    'id' => $equipo->id,
+                    'equipo' => $equipo->id_equipo,
+                    'status' => false,
+                    'messageAp' => $e->getMessage(),
+                    'ubicacion' => null,
+                ];
+            }
+        }
+
+        if (!empty($itemsGps)) {
+            $responseGps = $this->ubicacionService->consultarEquiposGps($itemsGps);
+            $resultados = array_merge($resultados, $responseGps);
+        }
+
+        return response()->json($resultados);
     }
 }

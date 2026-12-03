@@ -2,226 +2,185 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\CuentasBancarias;
+use App\Http\Requests\StoreProveedorCuentaRequest;
+use App\Http\Requests\StoreProveedorRequest;
+use App\Http\Requests\UpdateProveedorRequest;
 use App\Models\Proveedor;
+use App\Services\ProveedorService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Session;
+use Illuminate\Support\Facades\Log;
+use Illuminate\View\View;
 
 class ProveedorController extends Controller
 {
-    // Listar proveedores en vista o como JSON (para AJAX)
-    public function index()
+    protected ProveedorService $proveedorService;
+
+    public function __construct(ProveedorService $proveedorService)
     {
-        $proveedores = Proveedor::where('id_empresa', auth()->user()->id_empresa)
-            ->orderBy('created_at', 'desc')
-            ->get();
-
-        if (request()->ajax()) {
-            return response()->json($proveedores);
-        }
-
-        return view('proveedores.index', compact('proveedores'));
+        $this->proveedorService = $proveedorService;
     }
 
-    // Crear un nuevo proveedor
-    public function store(Request $request)
-{
-    $request->validate([
-        'nombre' => 'required|string|max:255',
-        'correo' => 'required|email|max:255',
-        'telefono' => 'required|string|max:20',
-        'direccion' => 'nullable|string|max:255',
-        'regimen_fiscal' => 'nullable|string|max:255',
-        'rfc' => 'nullable|string|max:13|unique:proveedores,rfc,NULL,id,id_empresa,' . auth()->user()->id_empresa,
-        'tipo' => 'required|string|max:255',
-    ]);
+    public function index()
+    {
+        $tipoViaje = [
+            'foraneo' => 'Foráneo',
+            'local' => 'Local',
+            'local_foraneo' => 'Ambos'
+        ];
+        $user = auth()->user();
 
-    Proveedor::create([
-        'nombre' => $request->nombre,
-        'correo' => $request->correo,
-        'telefono' => $request->telefono,
-        'regimen_fiscal' => $request->regimen_fiscal,
-        'direccion' => $request->direccion,
-        'rfc' => $request->rfc,
-        'tipo' => $request->tipo,
-        'fecha' => now()->format('Y-m-d'),
-        'id_empresa' => auth()->user()->id_empresa,
-    ]);
+        $proveedores = $this->proveedorService->getProveedoresCatalogoPrincipal($user);
+        $empresas = $this->proveedorService->getEmpresasDisponibles($user);
 
-    return response()->json([
-        'success' => true,
-        'message' => 'Proveedor creado con éxito.'
-    ]);
-}
-public function validarRFC(Request $request)
-{
-    $rfc = $request->query('rfc');
+        if (request()->ajax()) {
+            return response()->json([
+                'proveedores' => $proveedores,
+                'empresas' => $empresas,
+                'tipoViaje' => $tipoViaje
+            ]);
+        }
 
-    // 🔹 Buscar solo en proveedores activos (sin SoftDeletes)
-    $exists = Proveedor::where('rfc', $rfc)->exists();
+        return view('proveedores.index', compact('proveedores', 'empresas', 'tipoViaje'));
+    }
 
-    return response()->json(['exists' => $exists]);
-}
+    public function store(StoreProveedorRequest $request): JsonResponse
+    {
+        try {
+            $this->proveedorService->storeProveedor($request->validated());
 
+            return response()->json([
+                'success' => true,
+                'message' => 'Proveedor creado con éxito.'
+            ]);
+        } catch (\Throwable $e) {
+            Log::channel('daily')->error('Error al crear proveedor: ' . $e->getMessage());
 
+            return response()->json([
+                'success' => false,
+                'message' => 'Error al crear proveedor: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
 
-    // Obtener datos de un proveedor para editar
-    public function edit($id)
+    public function validarRFC(Request $request): JsonResponse
+    {
+        $rfc = $request->query('rfc');
+        $exists = $this->proveedorService->existeRfc($rfc);
+
+        return response()->json(['exists' => $exists]);
+    }
+
+    public function edit($id): JsonResponse
     {
         $proveedor = Proveedor::find($id);
-    
+
+        $tipoViaje = [
+            'local' => 'Local',
+            'foraneo' => 'Foráneo',
+            'local_foraneo' => 'Ambos'
+        ];
+
         if (!$proveedor) {
             return response()->json(['success' => false, 'message' => 'Proveedor no encontrado.'], 404);
         }
-    
+
         return response()->json([
             'success' => true,
-            'proveedor' => $proveedor
+            'proveedor' => $proveedor,
+            'tipoViaje' => $tipoViaje
         ]);
     }
-    
 
-    // Actualizar proveedor (corrección del error)
-    public function update(Request $request, $id)
-{
-    $proveedor = Proveedor::find($id);
+    public function update(UpdateProveedorRequest $request, $id): JsonResponse
+    {
+        try {
+            $this->proveedorService->updateProveedor((int) $id, $request->validated());
 
-    if (!$proveedor) {
-        return response()->json(['success' => false, 'message' => 'Proveedor no encontrado.'], 404);
+            return response()->json([
+                'success' => true,
+                'message' => 'Proveedor actualizado con éxito.'
+            ]);
+        } catch (\Exception $e) {
+            Log::channel('daily')->error('Error al actualizar proveedor: ' . $e->getMessage());
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Error al actualizar el proveedor: ' . $e->getMessage()
+            ], 500);
+        }
     }
 
-    $request->validate([
-        'nombre' => 'required|string|max:255',
-        'correo' => 'required|email|max:255',
-        'telefono' => 'required|string|max:20',
-        'direccion' => 'nullable|string|max:255',
-        'regimen_fiscal' => 'nullable|string|max:255',
-        'rfc' => 'nullable|string|max:13',
-        'tipo' => 'required|string|max:255',
-    ]);
-
-    $proveedor->update($request->all());
-
-    return response()->json([
-        'success' => true,
-        'message' => 'Proveedor actualizado con éxito.'
-    ]);
-}
-
-    
-    
-
-    // Agregar una cuenta bancaria a un proveedor
-    public function cuenta(Request $request)
-{
-    $request->validate([
-        'nombre_beneficiario' => 'required|string|max:255',
-        'id_proveedores' => 'required|exists:proveedores,id',
-        'cuenta_bancaria' => 'required|string|max:20',
-        'nombre_banco' => 'required|string|max:255',
-        'cuenta_clabe' => 'required|string|max:18',
-    ]);
-
-    CuentasBancarias::create([
-        'nombre_beneficiario' => $request->nombre_beneficiario,
-        'id_proveedores' => $request->id_proveedores,
-        'cuenta_bancaria' => $request->cuenta_bancaria,
-        'nombre_banco' => $request->nombre_banco,
-        'cuenta_clabe' => $request->cuenta_clabe,
-    ]);
-
-    return response()->json([
-        'success' => true,
-        'message' => 'Cuenta bancaria creada exitosamente'
-    ]);
-}
-public function definirCuentaPrioridad(Request $request, $id)
-{
-    $cuenta = CuentasBancarias::findOrFail($id);
-    $tipo = $request->tipo; // 1 o 2
-    $checked = $request->estado;
-
-    // 🔹 Limpiar cuenta_1 o cuenta_2 a todas las cuentas del mismo proveedor
-    CuentasBancarias::where('id_proveedores', $cuenta->id_proveedores)->update([
-        "cuenta_{$tipo}" => false
-    ]);
-
-    // 🔹 Asignar cuenta actual
-    $cuenta->update(["cuenta_{$tipo}" => $checked]);
-
-    return response()->json([
-        'success' => true,
-        'message' => "Cuenta marcada como Cuenta {$tipo}."
-    ]);
-}
-
-
-
-    // Eliminar una cuenta bancaria
-    public function destroy($id)
+    public function cuenta(StoreProveedorCuentaRequest $request): JsonResponse
     {
-        $cuenta = CuentasBancarias::findOrFail($id);
-        $cuenta->delete(); // SoftDelete en lugar de eliminar
-    
+        $this->proveedorService->storeCuentaBancaria($request->validated());
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Cuenta bancaria creada exitosamente'
+        ]);
+    }
+
+    public function definirCuentaPrioridad(Request $request, $id): JsonResponse
+    {
+        $tipo = (int) $request->tipo;
+        $checked = (bool) $request->estado;
+
+        $this->proveedorService->definirCuentaPrioridad((int) $id, $tipo, $checked);
+
+        return response()->json([
+            'success' => true,
+            'message' => "Cuenta marcada como Cuenta {$tipo}."
+        ]);
+    }
+
+    public function destroy($id): JsonResponse
+    {
+        $this->proveedorService->deleteCuentaBancaria((int) $id);
+
         return response()->json([
             'success' => true,
             'message' => 'Cuenta bancaria eliminada correctamente.'
         ]);
     }
-    public function restore($id)
-{
-    $cuenta = CuentasBancarias::onlyTrashed()->findOrFail($id);
-    $cuenta->restore();
 
-    return response()->json([
-        'success' => true,
-        'message' => 'Cuenta bancaria restaurada correctamente.'
-    ]);
-}
-
-
-    // Obtener la lista de proveedores para AG Grid (uso en frontend)
-    public function getProveedoresList()
+    public function restore($id): JsonResponse
     {
-        $proveedores = Proveedor::where('id_empresa', auth()->user()->id_empresa)
-            ->orderBy('created_at', 'desc')
-            ->get();
-    
+        $this->proveedorService->restoreCuentaBancaria((int) $id);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Cuenta bancaria restaurada correctamente.'
+        ]);
+    }
+
+    public function getProveedoresList(): JsonResponse
+    {
+        $proveedores = $this->proveedorService->getProveedoresList(auth()->user());
+
         return response()->json(['list' => $proveedores]);
     }
-    public function getCuentasBancarias($id)
-{
-    // 🔹 Obtener el proveedor
-    $proveedor = Proveedor::find($id);
 
-    // 🔹 Obtener las cuentas bancarias (incluyendo las eliminadas)
-    $cuentas = CuentasBancarias::withTrashed()
-        ->where('id_proveedores', $id)
-        ->get();
-
-    return response()->json([
-        'success' => true,
-        'proveedor' => $proveedor, // 🔹 Ahora enviamos el proveedor
-        'cuentas' => $cuentas
-    ]);
-}
-
-    
-    public function cambiarEstadoCuenta(Request $request, $id)
+    public function getCuentasBancarias($id): JsonResponse
     {
-        $cuenta = CuentasBancarias::withTrashed()->findOrFail($id);
-        $estado = $request->input('activo');
-    
-        if ($estado) {
-            // 🔹 Activar la cuenta bancaria (restaurar SoftDelete)
-            $cuenta->restore();
-            $mensaje = "Cuenta bancaria activada correctamente.";
-        } else {
-            // 🔹 Desactivar la cuenta bancaria con SoftDelete
-            $cuenta->delete();
-            $mensaje = "Cuenta bancaria desactivada correctamente.";
-        }
-    
+        $data = $this->proveedorService->getCuentasBancariasConProveedor((int) $id);
+
+        return response()->json([
+            'success' => true,
+            'proveedor' => $data['proveedor'],
+            'cuentas' => $data['cuentas']
+        ]);
+    }
+
+    public function cambiarEstadoCuenta(Request $request, $id): JsonResponse
+    {
+        $estado = (bool) $request->input('activo');
+        $cuenta = $this->proveedorService->cambiarEstadoCuentaBancaria((int) $id, $estado);
+
+        $mensaje = $estado
+            ? "Cuenta bancaria activada correctamente."
+            : "Cuenta bancaria desactivada correctamente.";
+
         return response()->json([
             'success' => true,
             'message' => $mensaje,
@@ -229,15 +188,11 @@ public function definirCuentaPrioridad(Request $request, $id)
             'deleted_at' => $cuenta->deleted_at
         ]);
     }
-    public function validarCLABE(Request $request)
-{
-    $clabeExiste = CuentasBancarias::where('cuenta_clabe', $request->cuenta_clabe)->exists();
 
-    return response()->json([
-        'exists' => false
-    ]);
-}
-
-
-    
+    public function validarCLABE(Request $request): JsonResponse
+    {
+        return response()->json([
+            'exists' => false
+        ]);
+    }
 }
