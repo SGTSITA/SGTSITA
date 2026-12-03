@@ -82,6 +82,16 @@ class User extends Authenticatable
         return $this->belongsTo(Client::class, 'id_cliente');
     }
 
+    public function operadoresVinculados()
+    {
+        return $this->belongsToMany(
+            Operador::class,
+            'operador_usuario',
+            'user_id',
+            'id_operador'
+        )->withTimestamps();
+    }
+
     public function notificaciones()
 {
     return $this->hasMany(Notificacion::class, 'user_id');

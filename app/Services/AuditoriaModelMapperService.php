@@ -60,7 +60,7 @@ class AuditoriaModelMapperService
         'catalogos' => [
             'etiqueta' => 'Catálogos Base (Clientes, Proveedores, Operadores, Equipos)',
             'categoria' => 'Catálogos Base',
-            'modelos_bd' => ['Client', 'ClientEmpresa', 'Subclientes', 'Proveedor', 'Operador', 'Equipo', 'User'],
+            'modelos_bd' => ['Client', 'ClientEmpresa', 'Subclientes', 'Proveedor', 'Operador', 'OperadorUsuario', 'Equipo', 'User'],
             'activo' => true
         ],
         'historicos' => [
@@ -95,6 +95,7 @@ class AuditoriaModelMapperService
         'Subclientes' => 'Subcliente (Subclientes)',
         'Proveedor' => 'Proveedor (Proveedor)',
         'Operador' => 'Operador (Operador)',
+        'OperadorUsuario' => 'Vínculo Operador App Móvil (OperadorUsuario)',
         'Equipo' => 'Equipo / Unidad (Equipo)',
         'User' => 'Usuario del Sistema (User)',
         'Bancos' => 'Bancos Legacy (Bancos)',

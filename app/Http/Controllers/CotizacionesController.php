@@ -1428,14 +1428,21 @@ $this->CotizacionesService->procesarDocumento(
             if ($cambioEmpresa || $cambioTransportista) {
                 // Validamos y deshacemos planeación homologado con PlaneacionController::anularPlaneacion
                 $asignaciones = Asignaciones::where('id_contenedor', $doc_cotizaciones->id)->first();
-                if (!$asignaciones && !is_null($cotizaciones->referencia_full)) {
-                    $idsCotFull = Cotizaciones::where('referencia_full', $cotizaciones->referencia_full)->pluck('id');
+                $refFullCheck = trim((string) ($cotizaciones->referencia_full ?? ''));
+                if (!$asignaciones && $refFullCheck !== '') {
+                    $idsCotFull = Cotizaciones::whereNotNull('referencia_full')
+                        ->whereRaw("TRIM(referencia_full) != ''")
+                        ->where('referencia_full', $refFullCheck)
+                        ->pluck('id');
                     $idsDocFull = DocumCotizacion::whereIn('id_cotizacion', $idsCotFull)->pluck('id');
                     $asignaciones = Asignaciones::whereIn('id_contenedor', $idsDocFull)->first();
                 }
 
                 $statusPlaneacion = (int) ($cotizaciones->estatus_planeacion ?? 0);
                 if ($cotizaciones->estatus !== 'Finalizado' && ($statusPlaneacion === 1 || $asignaciones)) {
+                    // Dejar en 0 los valores de costos capturados en /cotizaciones/edit/ (Tab Cotización y Tab Proveedor)
+                    $this->CostosService->resetearCostosPorAnulacionPlaneacion($cotizaciones, $asignaciones);
+
                     if ($asignaciones) {
                         if (!is_null($asignaciones->id_operador) && !is_null($asignaciones->id_banco1_dinero_viaje)) {
                             $movimientoBanco = $this->BancosService->findMovimiento(
@@ -1495,8 +1502,11 @@ $this->CotizacionesService->procesarDocumento(
                     \App\Models\DineroContenedor::where('id_contenedor', $doc_cotizaciones->id)->delete();
                     \App\Models\ViaticosOperador::where('id_cotizacion', $cotizaciones->id)->delete();
 
-                    if (!is_null($cotizaciones->referencia_full)) {
-                        Cotizaciones::where('referencia_full', $cotizaciones->referencia_full)
+                    $referenciaFull = trim((string) ($cotizaciones->referencia_full ?? ''));
+                    if ($referenciaFull !== '') {
+                        Cotizaciones::whereNotNull('referencia_full')
+                            ->whereRaw("TRIM(referencia_full) != ''")
+                            ->where('referencia_full', $referenciaFull)
                             ->update(['estatus_planeacion' => 0]);
                     }
 

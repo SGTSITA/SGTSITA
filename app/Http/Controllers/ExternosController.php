@@ -920,10 +920,10 @@ class ExternosController extends Controller
 
         $cotiInfoManiobra =  DB::table('docum_cotizacion')
     ->join('cotizaciones', 'docum_cotizacion.id_cotizacion', '=', 'cotizaciones.id')
-    ->join('subclientes', 'subclientes.id', '=', 'cotizaciones.sub_cliente_local')
-    ->join('clients', 'clients.id', '=', 'subclientes.id_cliente')
-    ->join('empresas', 'empresas.id', '=', 'cotizaciones.empresa_local')
-    ->join('proveedores', 'proveedores.id', '=', 'cotizaciones.transportista_local')
+    ->leftJoin('subclientes', 'subclientes.id', '=', 'cotizaciones.sub_cliente_local')
+    ->leftJoin('clients', 'clients.id', '=', 'cotizaciones.id_cliente')
+    ->leftJoin('empresas', 'empresas.id', '=', 'cotizaciones.empresa_local')
+    ->leftJoin('proveedores', 'proveedores.id', '=', 'cotizaciones.transportista_local')
     ->where('cotizaciones.id', $folderId)
     ->where('docum_cotizacion.num_contenedor', $request->num_contenedor)
     ->select([

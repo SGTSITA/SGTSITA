@@ -1350,18 +1350,22 @@ class CotizacionesService
                 return $valor === '' || strtolower($valor) === 'null' ? null : $valor;
             };
 
-            $cot->id_subcliente = $data['id_subcliente'] ?? null;
-            $cot->id_empresa = $idEmpresaFinal;
-            $cot->id_proveedor = $idTransportista;
+            $esLocalConvertidoForaneo = ($cot->tipo_viaje_seleccion === 'local_to_foraneo');
+
+            // Al editar un viaje local NO se deben sobreescribir las columnas del viaje foráneo
+            // (id_subcliente, id_empresa, id_proveedor ni docum_cotizacion.id_empresa);
+            // la gestión local utiliza exclusivamente sus columnas dedicadas (*_local).
             $cot->empresa_local = $idEmpresaFinal;
             $cot->sub_cliente_local = $data['id_subcliente'] ?? null;
             $cot->transportista_local = $idTransportista;
             $cot->peso_reglamentario = 22;
-            $cot->origen = $data['origen'] ?? $cot->origen;
+            if (!$esLocalConvertidoForaneo) {
+                $cot->origen = $data['origen'] ?? $cot->origen;
+                $cot->fecha_modulacion = $fecha($data['fecha_modulacion'] ?? null);
+            }
             $cot->tamano = $data['tamano'] ?? $cot->tamano;
             $cot->peso_contenedor = $datosPesoLocalUpd['peso_contenedor'];
             $cot->sobrepeso = $datosPesoLocalUpd['sobrepeso'];
-            $cot->fecha_modulacion = $fecha($data['fecha_modulacion'] ?? null);
             $cot->cp_pedimento = $data['num_pedimento'] ?? $cot->cp_pedimento;
             $cot->cp_clase_ped = $data['cp_clase_ped'] ?? $cot->cp_clase_ped;
             $cot->bloque_local = $data['bloque'] ?? $cot->bloque_local;
@@ -1391,8 +1395,6 @@ class CotizacionesService
             $cot->confirmacion_sello = array_key_exists('confirmacion_sello', $data) ? filter_var($data['confirmacion_sello'], FILTER_VALIDATE_BOOLEAN) : null;
             $cot->agente_aduanal = $data['agente_aduanal'] ?? '';
             $cot->save();
-
-            $doc->id_empresa = $idEmpresaFinal;
 
             if (!empty($contenedorupdate) && $contenedorupdate !== $contenedorOriginal) {
                 $doc->num_contenedor = $contenedorupdate;
@@ -1894,7 +1896,7 @@ class CotizacionesService
                     $boletaLiberacion = ($boletaLiberacion && $secundaria->DocCotizacion->boleta_liberacion);
                     $cartaPorte = ($cartaPorte && $secundaria->carta_porte);
                     $boletaVacio = ($boletaVacio && $secundaria->img_boleta);
-                    $fotoPatio = ($fotoPatio && $secundaria->foto_patio);
+                    $fotoPatio = ($fotoPatio && $secundaria->DocCotizacion->foto_patio);
                     $numContenedor .= '  ' . $secundaria->DocCotizacion->num_contenedor;
                 }
 
@@ -1904,8 +1906,8 @@ class CotizacionesService
             return [
                 "NumContenedor" => $numContenedor,
                 "Estatus" => ($c->estatus == "Local") ? "Patio" : $c->estatus,
-                "Origen" => $c->origen,
-                "Destino" => $c->destino,
+                "Origen" => $c->origen_local ?? $c->origen,
+                "Destino" => $c->destino_local ?? $c->destino,
                 "Peso" => $c->peso_contenedor,
                 "BoletaLiberacion" => $boletaLiberacion,
                 "DODA" => $doda,
@@ -1927,12 +1929,12 @@ class CotizacionesService
     {
         $condicion = ($estatus != 'all') ? '=' : '!=';
         $contenedoresPendientes = Cotizaciones::join('docum_cotizacion as d', 'cotizaciones.id', '=', 'd.id_cotizacion')
-            ->join('estatus_maniobras as estat', 'estat.id', '=', 'cotizaciones.estatus_maniobra_id')
-            ->join('subclientes', 'subclientes.id', '=', 'cotizaciones.sub_cliente_local')
-            ->join('clients', 'clients.id', '=', 'subclientes.id_cliente')
-            ->join('empresas', 'empresas.id', '=', 'cotizaciones.empresa_local')
-            ->join('proveedores', 'proveedores.id', '=', 'cotizaciones.transportista_local')
-            ->leftjoin('navieras', 'navieras.id', '=', 'd.naviera_id')
+            ->leftJoin('estatus_maniobras as estat', 'estat.id', '=', 'cotizaciones.estatus_maniobra_id')
+            ->leftJoin('subclientes', 'subclientes.id', '=', 'cotizaciones.sub_cliente_local')
+            ->leftJoin('clients', 'clients.id', '=', 'cotizaciones.id_cliente')
+            ->leftJoin('empresas', 'empresas.id', '=', 'cotizaciones.empresa_local')
+            ->leftJoin('proveedores', 'proveedores.id', '=', 'cotizaciones.transportista_local')
+            ->leftJoin('navieras', 'navieras.id', '=', 'd.naviera_id')
             ->where('cotizaciones.id_cliente', $idCliente)
             ->where('cotizaciones.estatus_maniobra_id', $condicion, $estatus)
             ->when($ocultarForaneo, function ($query) {
@@ -1991,12 +1993,14 @@ class CotizacionesService
                     $docEir &= (bool) $secundaria->DocCotizacion->doc_eir;
                     $boletaLiberacion &= (bool) $secundaria->DocCotizacion->boleta_liberacion;
                     $boletaVacio &= (bool) $secundaria->img_boleta;
-                    $fotoPatio &= (bool) $secundaria->foto_patio;
+                    $fotoPatio &= (bool) $secundaria->DocCotizacion->foto_patio;
                     $numContenedor .= ' ' . $secundaria->DocCotizacion->num_contenedor;
                 }
 
                 $tipo = "Full";
             }
+
+            $fechaModLocal = $c->fecha_modulacion_local ?: $c->fecha_modulacion;
 
             return [
                 "NUM_CONTENEDOR_REFER" => $numContenedor,
@@ -2008,7 +2012,7 @@ class CotizacionesService
                 "Peso" => $c->peso_contenedor,
                 "Tamano" => $c->tamano,
                 "BoletaLiberacion" => $boletaLiberacion,
-                "FechaModulacion" => Carbon::parse($c->fecha_modulacion)->format('Y-m-d'),
+                "FechaModulacion" => $fechaModLocal ? Carbon::parse($fechaModLocal)->format('Y-m-d') : '',
                 "DODA" => $doda,
                 "foto_patio" => $fotoPatio,
                 "FormatoCartaPorte" => $docCCP,

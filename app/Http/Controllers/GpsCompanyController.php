@@ -17,6 +17,7 @@ use App\Traits\WialonGpsTrait;
 use App\Traits\GlobalGpsTrait;
 use App\Traits\SISGPSTrait;
 use App\Traits\NaanixGPSTrait;
+use App\Traits\TelcelGpsTrait;
 use App\Traits\SkyAngelGpsTrait as SkyAngel;
 use App\Models\Equipo;
 use App\Models\Proveedor;
@@ -136,7 +137,9 @@ class GpsCompanyController extends Controller
         /* ================= VALIDACIÓN ================= */
         $mensajeError = null;
         $resp = null;
-        switch ((int) $r->gps) {
+        $gpsCompany = GpsCompany::find((int) $r->gps);
+        $esTelcel = $gpsCompany && str_contains(strtolower((string) ($gpsCompany->url_conexion ?: $gpsCompany->url)), '3dtracking.net');
+        switch ($esTelcel ? 9 : (int) $r->gps) {
             case 1: //Global GPS ok refactor
                 $token = GlobalGpsTrait::getAccessToken(
                     $credenciales['appkey'] ?? null,
@@ -270,6 +273,20 @@ class GpsCompanyController extends Controller
 
 
 
+                break;
+
+            case 9: // Telcel GPS / Tecnologistik (3dtracking)
+                $username = $credenciales['username'] ?? ($credenciales['user'] ?? ($credenciales['email'] ?? null));
+                $password = $credenciales['password'] ?? null;
+
+                $responseTelcel = TelcelGpsTrait::validarCredenciales($username, $password);
+                $resp = $responseTelcel;
+                $token = $responseTelcel->success
+                    ? ($responseTelcel->data['SessionId'] ?? true)
+                    : false;
+                if (!$responseTelcel->success) {
+                    $mensajeError = $responseTelcel->message;
+                }
                 break;
 
             default:
@@ -467,8 +484,11 @@ class GpsCompanyController extends Controller
             $resp = null;
             $token = null;
 
+            $gpsCompanyEquipo = GpsCompany::find((int) $r->gps_company_id);
+            $esTelcelEquipo = $gpsCompanyEquipo && str_contains(strtolower((string) ($gpsCompanyEquipo->url_conexion ?: $gpsCompanyEquipo->url)), '3dtracking.net');
+
             /* ================= VALIDACIÓN ================= */
-            switch ((int) $r->gps_company_id) {
+            switch ($esTelcelEquipo ? 9 : (int) $r->gps_company_id) {
                 case 1: // Global GPS refactor ok
                     $token = GlobalGpsTrait::getAccessToken(
                         $credenciales['appkey'] ?? null,
@@ -600,6 +620,15 @@ class GpsCompanyController extends Controller
 
 
 
+                    break;
+
+                case 9: // Telcel GPS / Tecnologistik (3dtracking)
+                    $username = $credenciales['username'] ?? ($credenciales['user'] ?? ($credenciales['email'] ?? null));
+                    $password = $credenciales['password'] ?? null;
+
+                    $responseTelcel = TelcelGpsTrait::validarCredenciales($username, $password);
+                    $resp = $responseTelcel;
+                    $token = $responseTelcel->success;
                     break;
 
                 default:

@@ -901,6 +901,8 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
     Route::post('/app-movil-admin/logs/limpiar', [App\Http\Controllers\AppMovilAdminController::class, 'limpiarLogs'])->name('app-movil-admin.logs.limpiar');
     Route::get('/app-movil-admin/logs/descargar', [App\Http\Controllers\AppMovilAdminController::class, 'descargarLogs'])->name('app-movil-admin.logs.descargar');
     Route::get('/app-movil-admin/reporte-viaticos/{id_asignacion?}', [App\Http\Controllers\AppMovilAdminController::class, 'reporteViaticos'])->name('app-movil-admin.reporte-viaticos');
+    Route::post('/app-movil-admin/operadores-usuario', [App\Http\Controllers\AppMovilAdminController::class, 'vincularOperadorUsuario'])->name('app-movil-admin.operadores-usuario.store');
+    Route::delete('/app-movil-admin/operadores-usuario/{id}', [App\Http\Controllers\AppMovilAdminController::class, 'desvincularOperadorUsuario'])->name('app-movil-admin.operadores-usuario.destroy');
     Route::resource('app-movil-admin', App\Http\Controllers\AppMovilAdminController::class);
 
 
