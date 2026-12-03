@@ -25,15 +25,18 @@ class PlaneacionService
     protected BancosService $bancosService;
     protected GastosService $gastosService;
     protected OperadorGastosContabilidadService $operadorGastosContabilidadService;
+    protected ViajesCostosService $viajesCostosService;
 
     public function __construct(
         BancosService $bancosService,
         GastosService $gastosService,
-        OperadorGastosContabilidadService $operadorGastosContabilidadService
+        OperadorGastosContabilidadService $operadorGastosContabilidadService,
+        ?ViajesCostosService $viajesCostosService = null
     ) {
         $this->bancosService = $bancosService;
         $this->gastosService = $gastosService;
         $this->operadorGastosContabilidadService = $operadorGastosContabilidadService;
+        $this->viajesCostosService = $viajesCostosService ?? app(ViajesCostosService::class);
     }
 
     /**
@@ -172,8 +175,15 @@ class PlaneacionService
                 }
             }
 
-            if (!is_null($cotizaciones->referencia_full)) {
-                Cotizaciones::where('referencia_full', $cotizaciones->referencia_full)->update(["estatus_planeacion" => 0]);
+            // Dejar en 0 los valores de costos capturados en /cotizaciones/edit/ (Tab Cotización y Tab Proveedor)
+            $this->viajesCostosService->resetearCostosPorAnulacionPlaneacion($cotizaciones, $asignaciones);
+
+            $referenciaFull = trim((string) ($cotizaciones->referencia_full ?? ''));
+            if ($referenciaFull !== '') {
+                Cotizaciones::whereNotNull('referencia_full')
+                    ->whereRaw("TRIM(referencia_full) != ''")
+                    ->where('referencia_full', $referenciaFull)
+                    ->update(["estatus_planeacion" => 0]);
             }
 
             $cotizaciones->estatus = 'Aprobada';

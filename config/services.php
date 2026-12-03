@@ -83,4 +83,11 @@ return [
         'timeout'     => env('GPS_NAANIX_TIMEOUT', 10),
         'verify_ssl'  => env('GPS_NAANIX_VERIFY_SSL', false),
     ],
+
+    'TelcelGps' => [
+        'url_base'     => env('TELCEL_GPS_URL', 'https://api.3dtracking.net/api/v1.0'),
+        'timeout'      => env('TELCEL_GPS_TIMEOUT', 15),
+        'verify_ssl'   => env('TELCEL_GPS_VERIFY_SSL', true),
+        'last_minutes' => env('TELCEL_GPS_LAST_MINUTES', 30),
+    ],
 ];

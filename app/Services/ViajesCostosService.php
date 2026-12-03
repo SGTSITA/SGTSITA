@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Asignaciones;
 use App\Models\Cotizaciones;
 use App\Models\ViajesCostos;
 
@@ -16,6 +17,108 @@ class ViajesCostosService
     public function eliminarCostos($viaje)
     {
         $viaje->costos()->get()->each->delete();
+    }
+
+    /**
+     * Resetea a 0 exclusivamente los valores de costos capturados en /cotizaciones/edit/
+     * (Tab Cotización: cotizaciones + viajes_costos, y Tab Proveedor: asignaciones)
+     * cuando se deshace/anula una planeación, sin alterar pesos ni datos generales del viaje.
+     */
+    public function resetearCostosPorAnulacionPlaneacion(Cotizaciones $cotizacion, ?Asignaciones $asignacion = null): void
+    {
+        $referenciaFull = trim((string) ($cotizacion->referencia_full ?? ''));
+
+        $cotizacionesAfectadas = $referenciaFull !== ''
+            ? Cotizaciones::whereNotNull('referencia_full')
+                ->whereRaw("TRIM(referencia_full) != ''")
+                ->where('referencia_full', $referenciaFull)
+                ->get()
+            : collect([$cotizacion]);
+
+        if (!$cotizacionesAfectadas->contains('id', $cotizacion->id)) {
+            $cotizacionesAfectadas->push($cotizacion);
+        }
+
+        $camposCostosCotizacion = [
+            'precio_viaje',
+            'burreo',
+            'maniobra',
+            'estadia',
+            'otro',
+            'iva',
+            'retencion',
+            'base_factura',
+            'base_taref',
+            'precio_sobre_peso',
+            'precio_tonelada',
+            'total',
+            'restante',
+            'prove_restante',
+        ];
+
+        $viajesLimpiados = [];
+
+        foreach ($cotizacionesAfectadas as $cot) {
+            foreach ($cot->viajes()->get() as $viaje) {
+                if (!in_array($viaje->id, $viajesLimpiados, true)) {
+                    $this->eliminarCostos($viaje);
+                    $viajesLimpiados[] = $viaje->id;
+                }
+            }
+
+            $tieneCostosCot = false;
+            foreach ($camposCostosCotizacion as $campo) {
+                if ($this->limpiarMonto($cot->{$campo} ?? 0) != 0.0) {
+                    $tieneCostosCot = true;
+                    break;
+                }
+            }
+
+            if ($tieneCostosCot) {
+                foreach ($camposCostosCotizacion as $campo) {
+                    $cot->{$campo} = 0;
+                }
+                $cot->save();
+            }
+
+            if ($cot->id === $cotizacion->id) {
+                foreach ($camposCostosCotizacion as $campo) {
+                    $cotizacion->{$campo} = 0;
+                }
+            }
+        }
+
+        if ($asignacion) {
+            $camposCostosProveedor = [
+                'precio',
+                'burreo',
+                'maniobra',
+                'estadia',
+                'otro',
+                'sobrepeso_proveedor',
+                'total_tonelada',
+                'base1_proveedor',
+                'base2_proveedor',
+                'iva',
+                'retencion',
+                'total_proveedor',
+            ];
+
+            $tieneCostosProv = false;
+            foreach ($camposCostosProveedor as $campo) {
+                if ($this->limpiarMonto($asignacion->{$campo} ?? 0) != 0.0) {
+                    $tieneCostosProv = true;
+                    break;
+                }
+            }
+
+            if ($tieneCostosProv) {
+                foreach ($camposCostosProveedor as $campo) {
+                    $asignacion->{$campo} = 0;
+                }
+                $asignacion->save();
+            }
+        }
     }
 
     public function recalcularTotales($viaje)

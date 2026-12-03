@@ -11,6 +11,7 @@ use App\Models\Operador;
 use App\Models\Proveedor;
 use App\Models\User;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 
 class MepService
@@ -405,5 +406,151 @@ class MepService
         } catch (\Exception $e) {
             return Carbon::parse($fecha);
         }
+    }
+
+    /**
+     * Consulta la ubicación GPS en tiempo real de los equipos seleccionados en el modal
+     * de planear viaje del usuario proveedor directo (MEP), soportando tanto configuración
+     * personalizada por equipo (usar_config_global = 0) como configuración global del proveedor.
+     */
+    public function obtenerUbicacionesPlanear(array $equiposIds, ?int $authUserId, UbicacionService $ubicacionService): array
+    {
+        $equiposIds = array_values(array_filter($equiposIds));
+        if (empty($equiposIds)) {
+            return [];
+        }
+
+        $equipos = DB::table('equipos as e')
+            ->leftJoin('gps_company', 'e.gps_company_id', '=', 'gps_company.id')
+            ->select(
+                'e.id',
+                'e.tipo',
+                'e.id_equipo',
+                'e.placas',
+                'e.imei',
+                'e.gps_company_id',
+                'e.usar_config_global',
+                'e.credenciales_gps',
+                'e.user_id',
+                'e.id_empresa',
+                DB::raw("COALESCE(NULLIF(gps_company.url_conexion, ''), gps_company.url) as tipogps")
+            )
+            ->whereIn('e.id', $equiposIds)
+            ->get();
+
+        $proveedorIdsUsuario = [];
+        if ($authUserId) {
+            $userActual = User::find($authUserId);
+            if ($userActual) {
+                $proveedorIdsUsuario = $userActual->proveedores()->pluck('proveedor_id')->toArray();
+            }
+        }
+
+        $itemsGps = [];
+        $resultados = [];
+
+        foreach ($equipos as $equipo) {
+            try {
+                if (empty($equipo->tipogps)) {
+                    $resultados[] = [
+                        'id'        => $equipo->id,
+                        'equipo'    => $equipo->id_equipo,
+                        'status'    => false,
+                        'messageAp' => 'Compañía GPS no configurada',
+                        'ubicacion' => null,
+                    ];
+                    continue;
+                }
+
+                $credenciales = [];
+
+                if ((int) $equipo->usar_config_global === 0) {
+                    if (!empty($equipo->credenciales_gps)) {
+                        $credenciales = $this->decodificarCredencialesGps($equipo->credenciales_gps);
+                    }
+                } else {
+                    $proveedorIds = $proveedorIdsUsuario;
+
+                    if (!empty($equipo->user_id)) {
+                        $userEquipo = User::find($equipo->user_id);
+                        if ($userEquipo) {
+                            $equipoProvIds = $userEquipo->proveedores()->pluck('proveedor_id')->toArray();
+                            $proveedorIds = array_unique(array_merge($proveedorIds, $equipoProvIds));
+                        }
+                    }
+
+                    if (!empty($proveedorIds)) {
+                        $credencialesGlobal = DB::table('gps_company_proveedores')
+                            ->whereIn('id_proveedor', $proveedorIds)
+                            ->where('id_gps_company', $equipo->gps_company_id)
+                            ->where('estado', 1)
+                            ->value('account_info');
+
+                        if (!empty($credencialesGlobal)) {
+                            $credenciales = $this->decodificarCredencialesGps($credencialesGlobal);
+                        }
+                    }
+                }
+
+                if (empty($credenciales)) {
+                    $resultados[] = [
+                        'id'        => $equipo->id,
+                        'equipo'    => $equipo->id_equipo,
+                        'status'    => false,
+                        'messageAp' => 'Sin credenciales GPS',
+                        'ubicacion' => null,
+                    ];
+                    continue;
+                }
+
+                $itemsGps[] = [
+                    'id'             => $equipo->id,
+                    'equipo'         => $equipo->id_equipo,
+                    'imei'           => $equipo->imei,
+                    'placas'         => $equipo->placas,
+                    'tipoGps'        => $equipo->tipogps,
+                    'tipo'           => $equipo->tipo,
+                    'gps_company_id' => $equipo->gps_company_id,
+                    'credenciales'   => $credenciales,
+                ];
+            } catch (\Throwable $e) {
+                $resultados[] = [
+                    'id'        => $equipo->id,
+                    'equipo'    => $equipo->id_equipo,
+                    'status'    => false,
+                    'messageAp' => $e->getMessage(),
+                    'ubicacion' => null,
+                ];
+            }
+        }
+
+        if (!empty($itemsGps)) {
+            $responseGps = $ubicacionService->consultarEquiposGps($itemsGps);
+            $resultados = array_merge($resultados, $responseGps);
+        }
+
+        return $resultados;
+    }
+
+    /**
+     * Desencripta y normaliza credenciales GPS almacenadas en formato JSON o [{field, valor}].
+     */
+    private function decodificarCredencialesGps(string $encryptedOrJson): array
+    {
+        try {
+            $raw = json_decode(Crypt::decryptString($encryptedOrJson), true) ?? [];
+        } catch (\Throwable $e) {
+            $raw = json_decode($encryptedOrJson, true) ?? [];
+        }
+
+        if (!is_array($raw)) {
+            return [];
+        }
+
+        if (isset($raw[0]) && is_array($raw[0]) && array_key_exists('field', $raw[0])) {
+            return collect($raw)->pluck('valor', 'field')->toArray();
+        }
+
+        return $raw;
     }
 }

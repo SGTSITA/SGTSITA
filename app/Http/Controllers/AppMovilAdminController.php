@@ -9,7 +9,9 @@ use App\Models\Gasto;
 use App\Models\GastosOperadores;
 use App\Models\Cotizaciones;
 use App\Models\DocumCotizacion;
+use App\Http\Requests\VincularOperadorAppRequest;
 use App\Services\GastosService;
+use App\Services\OperadorService;
 use App\Models\Configuracion;
 use App\Models\GlobalConfig;
 use Illuminate\Http\Request;
@@ -21,11 +23,13 @@ use Carbon\Carbon;
 class AppMovilAdminController extends Controller
 {
     protected $gastosService;
+    protected OperadorService $operadorService;
 
-    public function __construct(GastosService $gastosService)
+    public function __construct(GastosService $gastosService, OperadorService $operadorService)
     {
         $this->middleware('auth');
         $this->gastosService = $gastosService;
+        $this->operadorService = $operadorService;
     }
 
     public function index(Request $request)
@@ -214,6 +218,14 @@ class AppMovilAdminController extends Controller
             }
         }
 
+        // 5. Vinculación de Operadores Multi-Empresa con Usuarios App Móvil
+        $buscarVinculo = $request->input('buscar_vinculo', '');
+        $datosVinculacion = $this->operadorService->getDatosVinculacionAppMovil(auth()->user(), $buscarVinculo);
+        $operadoresSinVincular = $datosVinculacion['operadoresSinVincular'];
+        $usuariosAppMovil = $datosVinculacion['usuariosAppMovil'];
+        $vinculosOperadores = $datosVinculacion['vinculosOperadores'];
+        $totalOperadoresSinVincular = $datosVinculacion['totalOperadoresSinVincular'];
+
         return view('app_movil_admin.index', compact(
             'bitacoras',
             'configuracion',
@@ -230,7 +242,12 @@ class AppMovilAdminController extends Controller
             'appLogs',
             'totalLogsDia',
             'totalErrorsDia',
-            'totalHttpDia'
+            'totalHttpDia',
+            'buscarVinculo',
+            'operadoresSinVincular',
+            'usuariosAppMovil',
+            'vinculosOperadores',
+            'totalOperadoresSinVincular'
         ));
     }
 
@@ -901,5 +918,57 @@ class AppMovilAdminController extends Controller
         ));
 
         return $pdf->stream("reporte_viaticos_" . ($idAsignacion ?? 'general') . ".pdf");
+    }
+
+    /**
+     * Vincula uno o varios operadores sin asignar a un usuario con rol de App Móvil.
+     */
+    public function vincularOperadorUsuario(VincularOperadorAppRequest $request)
+    {
+        try {
+            $vinculados = $this->operadorService->vincularOperadoresAUsuarioApp(
+                (int) $request->validated('user_id'),
+                $request->validated('operadores_ids'),
+                auth()->user()
+            );
+
+            $texto = $vinculados === 1
+                ? 'Operador vinculado correctamente al usuario de la App Móvil.'
+                : "{$vinculados} operadores vinculados correctamente al usuario de la App Móvil.";
+
+            return redirect()
+                ->route('app-movil-admin.index', ['tab' => 'operadores_app'])
+                ->with('success', $texto);
+        } catch (\DomainException $e) {
+            return redirect()
+                ->route('app-movil-admin.index', ['tab' => 'operadores_app'])
+                ->with('error', $e->getMessage());
+        } catch (\Throwable $e) {
+            return redirect()
+                ->route('app-movil-admin.index', ['tab' => 'operadores_app'])
+                ->with('error', 'No se pudo completar la vinculación: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Desvincula un operador de su usuario en la App Móvil.
+     */
+    public function desvincularOperadorUsuario($id)
+    {
+        try {
+            $this->operadorService->desvincularOperadorUsuarioApp((int) $id, auth()->user());
+
+            return redirect()
+                ->route('app-movil-admin.index', ['tab' => 'operadores_app'])
+                ->with('success', 'Operador desvinculado correctamente. Vuelve a estar disponible para asignación.');
+        } catch (\DomainException $e) {
+            return redirect()
+                ->route('app-movil-admin.index', ['tab' => 'operadores_app'])
+                ->with('error', $e->getMessage());
+        } catch (\Throwable $e) {
+            return redirect()
+                ->route('app-movil-admin.index', ['tab' => 'operadores_app'])
+                ->with('error', 'No se pudo desvincular al operador: ' . $e->getMessage());
+        }
     }
 }
