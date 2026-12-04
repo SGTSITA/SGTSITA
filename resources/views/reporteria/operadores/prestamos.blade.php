@@ -277,6 +277,12 @@
                 <span class="badge {{ $badgeEstatus }}">
                     {{ $estatus }}
                 </span>
+
+                @if ($prestamo->etiqueta_origen)
+                    <span class="badge" style="background: #0284c7; margin-left: 4px;">
+                        {{ $prestamo->etiqueta_origen }}
+                    </span>
+                @endif
             </div>
 
             <table class="prestamo-info">
