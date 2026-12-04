@@ -72,6 +72,9 @@
             <tr>
                 <td colspan="6" style="font-weight: bold; background-color: #f1f5f9;">
                     #{{ $index + 1 }} - {{ $prestamo->tipo ?? 'Movimiento' }}
+                    @if ($prestamo->etiqueta_origen)
+                        ({{ $prestamo->etiqueta_origen }})
+                    @endif
                     | Estatus: {{ $estatus }}
                 </td>
             </tr>

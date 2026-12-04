@@ -692,7 +692,7 @@ function renderDeudas(data) {
         .map(
             (d) => `
         <tr>
-            <td>${d.tipo}</td>
+            <td>${d.tipo}${d.etiqueta_origen ? `<br><span class="badge bg-info text-dark" style="font-size: 0.7rem;">${d.etiqueta_origen}</span>` : ""}</td>
             <td>${formatearFechaSgt(d.fecha_prestamo)}</td>
             <td class="text-end">${currencyFormatter(d.cantidad)}</td>
             <td class="text-end">${currencyFormatter(d.total_pagado)}</td>

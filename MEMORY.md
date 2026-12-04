@@ -2,6 +2,12 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Etiqueta de Origen en Préstamos por Cancelación de Planeación (`/prestamos/show/{id}`, PDF, Excel y Liquidaciones):**
+  - Agregada relación polimórfica `Prestamo::movimientoBanco()` y accessor `etiqueta_origen` en `app/Models/Prestamo.php` (sin migraciones nuevas, retroactivo para préstamos ya creados): extrae `Dinero viaje cancelado <CONTENEDOR>` desde `cat_banco_cuentas_movimientos.concepto` cuando `origen_tipo === 'planeacion_cancelada'`.
+  - Eager-loading de `movimientoBanco` en `PrestamoService` y `LiquidacionesService`; desplegada etiqueta visual en `operadores/prestamos/show.blade.php`, reportes PDF/Excel de préstamos y `liquidar-viajes.js` (`renderDeudas`).
+- **Spec 033 (Seeder de Consolidación `SITA` — `H0GlobalConsolidacionSeeder`):**
+  - Creado y ejecutado `database/seeders/H0GlobalConsolidacionSeeder.php` (100% idempotente, `DB::transaction()`): crea empresa `SITA` (`id = 28` en local, `empresa_propia = 1`, `requiere_unidad_gasto = 1`) con fila dedicada propia en `configuracion`, vinculada a cliente `id = 13` (`JOSEPH`) en `client_empresa`.
+  - Consolidó y deduplicó desde empresas propias `[2, 6, 8, 9, 27]` sin alterar históricos: 11 equipos activos únicos (de 24), 20 operadores únicos (de 32) y 6 bancos únicos por cuenta real (de 12, unificando Banorte Cata en 1 sola cuenta `1238469344` con `cuenta_global = 1` y BBVA `1545517513`), todos con saldos en `$0.00`, 18 roles en `cat_empresa_cuentas_config` y 0 pólizas/movimientos.
 - **Spec 032 (Integración Servicio GPS Telcel / Tecnologistik — 3dtracking API v1.0):**
   - Creado `app/Traits/TelcelGpsTrait.php` (`authenticate`, `validarCredenciales`, `getUnitList`, `getLatestPositions`, `getPositionAtTime`) con caché de `UserIdGuid`/`SessionId` (25 min), caché breve con lock (20 s), formato UTC-0 `dd MMM yyyy HH:mm:ss` y reintento único ante expiración de sesión; configuración en `config/services.php` (`TelcelGps`) y migración idempotente `2026_12_03_103000_insert_telcel_gps_into_gps_company_table.php` en `gps_company` (`username`, `password`).
   - Integrada validación en `GpsCompanyController::setConfig()` (`/gps/setup` global proveedor) y `setConfigEquipo()` (`/equipos/index-gps` personalizado/sistema) detectando Telcel por ID o `url_conexion` (`3dtracking.net`); consumo agrupado e individual en `UbicacionService::consultarTelcelGrupo()` (con fallback por `Uid` sin filtro de tiempo para unidades detenidas).
