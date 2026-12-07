@@ -149,7 +149,7 @@
                             <div class="form-check form-switch form-check-custom form-check-solid mt-4">
                                 <input class="form-check-input" type="checkbox" id="validar_foraneos"
                                     name="validar_planeacion" value="1" checked>
-                                <label class="form-check-label fw-semibold text-gray-700" for="validar_planeacion">
+                                <label class="form-check-label fw-semibold text-gray-700" for="validar_foraneos">
                                     Ocultar Foraneos
                                 </label>
                             </div>

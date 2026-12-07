@@ -1003,24 +1003,58 @@ class CotizacionesService
 
     /**
      * Convierte viajes locales en viajes foráneos.
+     * Requiere que cada contenedor cuente con Boleta de Liberación y DODA para evitar que caiga a Documentos Faltantes.
      */
     public function convertirLocalForaneo(array $viajes, $user): array
     {
         $ids = $this->normalizarIdsViajes($viajes);
 
+        if (empty($ids)) {
+            return [
+                "Titulo" => "Sin selección",
+                "Mensaje" => "Seleccione al menos un contenedor para convertir a viaje foráneo.",
+                "TMensaje" => "warning",
+            ];
+        }
+
+        // Validar documentación obligatoria (Boleta de Liberación y DODA) antes de convertir
+        $sinDocumentos = [];
+        foreach ($ids as $id) {
+            $cot = Cotizaciones::find($id);
+            $doc = DocumCotizacion::where('id_cotizacion', $id)->first();
+            $faltan = !$doc || blank($doc->boleta_liberacion) || blank($doc->doda);
+
+            if (!$faltan && $cot && !empty($cot->referencia_full)) {
+                $secundaria = Cotizaciones::where('referencia_full', $cot->referencia_full)
+                    ->where('jerarquia', 'Secundario')
+                    ->with('DocCotizacion')
+                    ->first();
+                $docSec = $secundaria?->DocCotizacion;
+                if ($docSec && (blank($docSec->boleta_liberacion) || blank($docSec->doda))) {
+                    $faltan = true;
+                }
+            }
+
+            if ($faltan) {
+                $sinDocumentos[] = $doc?->num_contenedor ?: "ID #{$id}";
+            }
+        }
+
+        if (!empty($sinDocumentos)) {
+            return [
+                "Titulo" => "Documentos faltantes",
+                "Mensaje" => "No es posible convertir a viaje foráneo sin DODA y Boleta de Liberación. Contenedores incompletos: " . implode(', ', $sinDocumentos),
+                "TMensaje" => "warning",
+            ];
+        }
+
         DB::transaction(function () use ($ids) {
             foreach ($ids as $id) {
-                $doc = DocumCotizacion::where('id_cotizacion', $id)->first();
-                $estatusA = "Documentos Faltantes";
-                if ($doc && $doc->boleta_liberacion != null && $doc->doda != null) {
-                    $estatusA = "Pendiente";
-                }
-
                 $cotizacion = Cotizaciones::find($id);
                 if ($cotizacion) {
                     $cotizacion->tipo_viaje_seleccion = "local_to_foraneo";
                     $cotizacion->en_patio = 0;
-                    $cotizacion->estatus = $estatusA;
+                    $cotizacion->estatus = "Pendiente";
                     $cotizacion->fecha_entrega = Carbon::now();
                     $cotizacion->save();
                 }

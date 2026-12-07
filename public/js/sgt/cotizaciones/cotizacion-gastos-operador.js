@@ -437,15 +437,33 @@ $(document).on("click", ".precarga-badge-info", function (e) {
     if (Array.isArray(historial) && historial.length > 0) {
         html += `<ul class="list-unstyled mt-2 mb-0">`;
         historial.forEach((h, i) => {
-            const isTanque = h.accion === 'deshecho_a_tanque' || h.accion === 'cancelado_y_precargado';
+            const accion = h.accion || '';
+            const isTanque = accion === 'deshecho_a_tanque' || accion === 'cancelado_y_precargado' || accion === 'retirado_a_tanque';
+            const accionLabel = accion === 'retirado_a_tanque'
+                ? 'Retirado a tanque'
+                : (isTanque ? 'Deshecho a tanque' : 'Aplicado a viaje');
             const accionBadge = isTanque
-                ? '<span class="badge bg-warning text-dark">Deshecho a tanque</span>'
-                : '<span class="badge bg-success text-white">Aplicado a viaje</span>';
-            html += `<li class="py-1 border-bottom d-flex justify-content-between align-items-center">
+                ? `<span class="badge bg-warning text-dark">${accionLabel}</span>`
+                : `<span class="badge bg-success text-white">${accionLabel}</span>`;
+            const evObj = h.evidencia || h.evidencia_origen || null;
+            const comprobantes = (evObj && Array.isArray(evObj.comprobantes)) ? evObj.comprobantes : [];
+            let detalleExtra = '';
+            if (h.monto || (h.litros && parseFloat(h.litros) > 0) || comprobantes.length > 0) {
+                const partes = [];
+                if (h.monto) partes.push(`$${parseFloat(h.monto).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+                if (h.litros && parseFloat(h.litros) > 0) partes.push(`${parseFloat(h.litros).toFixed(3)} L`);
+                comprobantes.forEach((ruta, cIdx) => {
+                    const url = ruta.startsWith('http') || ruta.startsWith('/') ? ruta : `/${ruta}`;
+                    partes.push(`<a href="${url}" target="_blank" class="badge bg-info text-white text-decoration-none"><i class="fas fa-receipt me-1"></i>Ticket ${cIdx + 1}</a>`);
+                });
+                detalleExtra = `<div class="ms-4 mt-1 small text-muted">${partes.join(' · ')}</div>`;
+            }
+            html += `<li class="py-1 border-bottom d-flex justify-content-between align-items-start">
                 <div>
                     <span class="badge bg-secondary me-1">${i + 1}</span>
                     <strong class="text-primary">${h.contenedor || 'S/N'}</strong>
                     <small class="text-muted d-block ms-4">${h.fecha || 'Fecha N/D'}</small>
+                    ${detalleExtra}
                 </div>
                 <div>${accionBadge}</div>
             </li>`;

@@ -279,7 +279,7 @@
                 </span>
 
                 @if ($prestamo->etiqueta_origen)
-                    <span class="badge" style="background: #0284c7; margin-left: 4px;">
+                    <span class="badge" style="background: #e0f2fe; color: #0369a1; font-size: 7.5px; padding: 2px 5px; font-weight: normal; margin-left: 4px;">
                         {{ $prestamo->etiqueta_origen }}
                     </span>
                 @endif

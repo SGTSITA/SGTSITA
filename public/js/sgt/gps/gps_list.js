@@ -4,7 +4,31 @@ document.addEventListener('DOMContentLoaded', function () {
     const form = document.getElementById('formGps');
     const csrfToken = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
     const modalTitle = document.getElementById('modalGpsLabel');
+    const iconoInput = document.getElementById('icono');
+    const previewWrapper = document.getElementById('previewIconoWrapper');
+    const previewImg = document.getElementById('previewIcono');
     let gridApi = null;
+
+    function mostrarPreviewIcono(src) {
+        if (src) {
+            previewImg.src = src;
+            previewWrapper.classList.remove('d-none');
+        } else {
+            previewImg.src = '';
+            previewWrapper.classList.add('d-none');
+        }
+    }
+
+    if (iconoInput) {
+        iconoInput.addEventListener('change', function () {
+            const file = this.files && this.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = (ev) => mostrarPreviewIcono(ev.target.result);
+                reader.readAsDataURL(file);
+            }
+        });
+    }
 
     loadGrid();
 
@@ -20,12 +44,24 @@ document.addEventListener('DOMContentLoaded', function () {
 
                 gridApi = agGrid.createGrid(gridDiv, {
                     columnDefs: [
-                        { field: 'nombre', headerName: 'Nombre' },
-                        { field: 'url', headerName: 'URL' },
-                        { field: 'url_conexion', headerName: 'URL Conexión' },
-                        { field: 'telefono', headerName: 'Teléfono' },
-                        { field: 'correo', headerName: 'Correo' },
-                        { field: 'contacto', headerName: 'Contacto' },
+                        {
+                            field: 'icono',
+                            headerName: 'Logo',
+                            width: 85,
+                            sortable: false,
+                            filter: false,
+                            cellRenderer: (params) => {
+                                const file = params.value ? encodeURIComponent(params.value) : 'default%20gps.png';
+                                return `<img src="/assets/icons/${file}" alt="Logo" style="height:28px; max-width:56px; object-fit:contain;" onerror="this.onerror=null;this.src='/assets/icons/default%20gps.png';" />`;
+                            },
+                            cellStyle: { display: 'flex', alignItems: 'center', justifyContent: 'center' },
+                        },
+                        { field: 'nombre', headerName: 'Nombre', minWidth: 160 },
+                        { field: 'url', headerName: 'URL', minWidth: 200 },
+                        { field: 'url_conexion', headerName: 'URL Conexión', minWidth: 200 },
+                        { field: 'telefono', headerName: 'Teléfono', width: 130 },
+                        { field: 'correo', headerName: 'Correo', minWidth: 160 },
+                        { field: 'contacto', headerName: 'Contacto', minWidth: 150 },
                         {
                             field: 'deleted_at',
                             headerName: 'Estatus',
@@ -67,6 +103,7 @@ document.addEventListener('DOMContentLoaded', function () {
         modalTitle.textContent = 'Nuevo Proveedor GPS';
         form.reset();
         form.gps_id.value = '';
+        mostrarPreviewIcono(null);
     });
 
     // Eventos de acciones
@@ -105,6 +142,8 @@ document.addEventListener('DOMContentLoaded', function () {
                         form.telefono.value = p.telefono || '';
                         form.correo.value = p.correo || '';
                         form.contacto.value = p.contacto || '';
+                        if (iconoInput) iconoInput.value = '';
+                        mostrarPreviewIcono(p.icono ? `/assets/icons/${encodeURIComponent(p.icono)}` : null);
                         modalTitle.textContent = 'Editar Proveedor GPS';
                         modal.show();
                     }
@@ -145,6 +184,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 Swal.fire('Guardado', 'Proveedor guardado correctamente.', 'success');
                 form.reset();
                 form.gps_id.value = '';
+                mostrarPreviewIcono(null);
                 modalTitle.textContent = 'Nuevo Proveedor GPS';
                 modal.hide();
                 loadGrid();

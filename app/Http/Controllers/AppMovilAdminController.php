@@ -306,6 +306,9 @@ class AppMovilAdminController extends Controller
 
     private function verificarGastoPagado(int $idAsignacion, string $tipoConcepto): bool
     {
+        $idContenedor = Asignaciones::where('id', $idAsignacion)->value('id_contenedor');
+        $idCotizacion = $idContenedor ? DocumCotizacion::where('id', $idContenedor)->value('id_cotizacion') : null;
+
         return Gasto::withTrashed()->where(function($q) use ($idAsignacion, $tipoConcepto) {
                 $q->where(function($q2) use ($idAsignacion, $tipoConcepto) {
                     $q2->where('origen_legacy_id', $idAsignacion)
@@ -317,6 +320,7 @@ class AppMovilAdminController extends Controller
                        ->where('vinculable_id', $idAsignacion);
                 })->where('concepto', 'like', "%{$tipoConcepto}%");
             })
+            ->sinPrecargaHeredada($idCotizacion)
             ->where(function($q) {
                 $q->whereIn('estatus', ['pagado', 'pagado_parcial'])
                   ->orWhereHas('pagos', function($q2) {
@@ -526,6 +530,10 @@ class AppMovilAdminController extends Controller
         $costoDieselModificado = ($request->filled('costo') && floatval($request->costo) != floatval($bitacora->costo));
         $comprobanteDieselModificado = $request->hasFile('comprobante_diesel_file');
 
+        $idCotizacionActual = $asignacion?->id_contenedor
+            ? DocumCotizacion::where('id', $asignacion->id_contenedor)->value('id_cotizacion')
+            : null;
+
         $gastoDieselExistente = Gasto::withTrashed()->where(function($q) use ($idAsignacion) {
             $q->where(function($q2) use ($idAsignacion) {
                 $q2->where('origen_legacy_id', $idAsignacion)
@@ -535,7 +543,9 @@ class AppMovilAdminController extends Controller
                 $q2->where('tipo_vinculo', 'asignacion')
                    ->where('vinculable_id', $idAsignacion);
             })->where('concepto', 'like', '%Diesel%');
-        })->first();
+        })
+        ->sinPrecargaHeredada($idCotizacionActual)
+        ->first();
 
         $pagoDieselDesincronizado = $gastoDieselExistente
             && $gastoDieselExistente->pagos()->where('estatus', 'aplicado')->where('monto', '!=', $costoDieselVal)->exists();
@@ -629,11 +639,13 @@ class AppMovilAdminController extends Controller
                     }
                 }
 
-                // 3. Actualizar litros de diesel o urea en cotizacion
+                // 3. Actualizar litros de diesel o urea en cotizacion (sumando precargas heredadas si existen)
                 $cotizacion = Cotizaciones::find($idCotizacion);
                 if ($cotizacion) {
                     if ($request->filled('litros')) {
-                        $cotizacion->litros_diesel = $request->litros;
+                        $litrosHeredados = app(\App\Services\PlaneacionService::class)
+                            ->obtenerLitrosPrecargasHeredadasAsignacion($idAsignacion, $cotizacion->id);
+                        $cotizacion->litros_diesel = round(floatval($request->litros) + $litrosHeredados, 3);
                     }
                     if ($request->filled('litros_urea')) {
                         $cotizacion->litros_urea = $request->litros_urea;

@@ -203,14 +203,30 @@ class PlaneacionService
                 ->where('tipo_gasto', '!=', 'sueldo')
                 ->get();
 
+                // Snapshot de litros y evidencia por gasto de diésel (trazabilidad multi-viaje)
+                $gastosDiesel = $gastosUnified->filter(fn ($g) => $this->esGastoDiesel($g));
+                $litrosHeredados = 0.0;
+                $montoPropios = 0.0;
+                foreach ($gastosDiesel as $gd) {
+                    if ($gd->esPrecargaHeredada($cotizaciones->id)) {
+                        $litrosHeredados += $this->resolverLitrosPrecarga($gd);
+                    } else {
+                        $montoPropios += (float) $gd->monto_total;
+                    }
+                }
+                $litrosPropiosTotal = max(0, round((float) ($cotizaciones->litros_diesel ?? 0) - $litrosHeredados, 3));
+                $evidenciaViaje = $gastosDiesel->isNotEmpty() ? $this->obtenerEvidenciaDieselAsignacion($asignaciones->id) : [];
+
                 foreach ($gastosUnified as $g) {
-                    $esDiesel = str_contains(strtolower($g->concepto), 'diesel') ||
-                                str_contains(strtolower($g->concepto), 'diésel') ||
-                                str_contains($g->concepto, 'GDI02') ||
-                                str_contains($g->origen_legacy ?? '', 'GDI02');
+                    $esDiesel = $this->esGastoDiesel($g);
 
                     if ($esDiesel) {
                         if ($dieselAccion === 'precarga') {
+                            $esHeredado = $g->esPrecargaHeredada($cotizaciones->id);
+                            $litrosGasto = $esHeredado
+                                ? $this->resolverLitrosPrecarga($g)
+                                : ($montoPropios > 0 ? round($litrosPropiosTotal * ((float) $g->monto_total / $montoPropios), 3) : $litrosPropiosTotal);
+
                             $g->vinculos()->whereIn('tipo_vinculo', ['cotizacion', 'contenedor', 'asignacion'])->delete();
                             $g->imputaciones()->where('imputable_type', Asignaciones::class)->delete();
 
@@ -219,8 +235,13 @@ class PlaneacionService
                                 'fecha' => now()->toDateTimeString(),
                                 'contenedor' => $documenCotizacion->num_contenedor,
                                 'cotizacion_id' => $cotizaciones->id,
+                                'asignacion_id' => $asignaciones->id,
+                                'operador_id' => $asignaciones->id_operador,
                                 'equipo_id' => $idTracto,
                                 'accion' => 'deshecho_a_tanque',
+                                'monto' => (float) $g->monto_total,
+                                'litros' => $litrosGasto,
+                                'evidencia' => $esHeredado ? null : $evidenciaViaje,
                                 'usuario_id' => auth()->id(),
                             ];
 
@@ -706,58 +727,13 @@ class PlaneacionService
         }
 
         foreach ($filas as $gastoItem) {
+            // La precarga solo se absorbe cuando se aplica explícitamente (id / id_precarga).
+            // Una fila nueva de diésel sin id es una carga propia del viaje y se registra como gasto independiente.
             $gastoId = !empty($gastoItem['id']) ? intval($gastoItem['id']) : (!empty($gastoItem['id_precarga']) ? intval($gastoItem['id_precarga']) : null);
-            if (!$gastoId) {
-                $motivoItem = $gastoItem['motivo'] ?? '';
-                if ($motivoItem === 'GDI02' || str_contains(strtolower($motivoItem), 'diesel') || str_contains(strtolower($motivoItem), 'diésel')) {
-                    $idTracto = $asignacion->id_camion ?: $asignacion->id_equipo;
-                    if ($idTracto) {
-                        $gastoAuto = Gasto::where('id_equipo_precarga', $idTracto)
-                            ->where('es_precarga_combustible', true)
-                            ->first();
-                        if ($gastoAuto) {
-                            $gastoId = $gastoAuto->id;
-                        }
-                    }
-                }
-            }
             if ($gastoId) {
                 $gastoPrecarga = Gasto::where('id', $gastoId)->where('es_precarga_combustible', true)->first();
                 if ($gastoPrecarga) {
-                    $gastoPrecarga->es_precarga_combustible = false;
-                    $gastoPrecarga->origen_legacy_id = $asignacion->id;
-                    $gastoPrecarga->origen_legacy = 'asignacion_planeacionGDI02 - Diesel';
-                    $historial = $gastoPrecarga->historial_reasignaciones ?? [];
-                    $historial[] = [
-                        'fecha' => now()->toDateTimeString(),
-                        'contenedor' => $contenedor->num_contenedor,
-                        'cotizacion_id' => $contenedor->id_cotizacion,
-                        'equipo_id' => $asignacion->id_camion ?: $asignacion->id_equipo,
-                        'accion' => 'aplicado_a_viaje',
-                        'usuario_id' => auth()->id(),
-                    ];
-                    $gastoPrecarga->historial_reasignaciones = $historial;
-                    $gastoPrecarga->save();
-
-                    if (!$gastoPrecarga->vinculos()->where('tipo_vinculo', 'cotizacion')->where('vinculable_id', $contenedor->id_cotizacion)->exists()) {
-                        $gastoPrecarga->vinculos()->create(['tipo_vinculo' => 'cotizacion', 'vinculable_type' => Cotizaciones::class, 'vinculable_id' => $contenedor->id_cotizacion]);
-                    }
-                    if (!$gastoPrecarga->vinculos()->where('tipo_vinculo', 'contenedor')->where('vinculable_id', $contenedor->id)->exists()) {
-                        $gastoPrecarga->vinculos()->create(['tipo_vinculo' => 'contenedor', 'vinculable_type' => DocumCotizacion::class, 'vinculable_id' => $contenedor->id]);
-                    }
-                    if (!$gastoPrecarga->vinculos()->where('tipo_vinculo', 'asignacion')->where('vinculable_id', $asignacion->id)->exists()) {
-                        $gastoPrecarga->vinculos()->create(['tipo_vinculo' => 'asignacion', 'vinculable_type' => Asignaciones::class, 'vinculable_id' => $asignacion->id]);
-                    }
-                    if (!$gastoPrecarga->imputaciones()->where('imputable_type', Asignaciones::class)->where('imputable_id', $asignacion->id)->exists()) {
-                        $gastoPrecarga->imputaciones()->create([
-                            'fecha_imputacion' => Carbon::now()->format('Y-m-d'),
-                            'tipo_imputacion' => 'viaje',
-                            'imputable_type' => Asignaciones::class,
-                            'imputable_id' => $asignacion->id,
-                            'monto_imputado' => $gastoPrecarga->monto_total,
-                            'origen' => 'directo',
-                        ]);
-                    }
+                    $this->aplicarPrecargaAViaje($gastoPrecarga, $asignacion, $contenedor, 'aplicado_a_viaje');
                     continue;
                 }
             }
@@ -1182,58 +1158,12 @@ class PlaneacionService
         $gastosProcesadosIds = [];
 
         foreach ($otrosGastos as $gasto) {
+            // La precarga solo se absorbe cuando se aplica explícitamente (id / id_precarga).
             $gastoId = !empty($gasto['id']) ? intval($gasto['id']) : (!empty($gasto['id_precarga']) ? intval($gasto['id_precarga']) : null);
-            if (!$gastoId) {
-                $motivoItem = $gasto['motivo'] ?? '';
-                if ($motivoItem === 'GDI02' || str_contains(strtolower($motivoItem), 'diesel') || str_contains(strtolower($motivoItem), 'diésel')) {
-                    $idTracto = $asignacion->id_camion ?: $asignacion->id_equipo;
-                    if ($idTracto) {
-                        $gastoAuto = Gasto::where('id_equipo_precarga', $idTracto)
-                            ->where('es_precarga_combustible', true)
-                            ->first();
-                        if ($gastoAuto) {
-                            $gastoId = $gastoAuto->id;
-                        }
-                    }
-                }
-            }
             if ($gastoId) {
                 $gastoPrecarga = Gasto::where('id', $gastoId)->where('es_precarga_combustible', true)->first();
                 if ($gastoPrecarga) {
-                    $gastoPrecarga->es_precarga_combustible = false;
-                    $gastoPrecarga->origen_legacy_id = $asignacion->id;
-                    $gastoPrecarga->origen_legacy = 'asignacion_planeacionGDI02 - Diesel';
-                    $historial = $gastoPrecarga->historial_reasignaciones ?? [];
-                    $historial[] = [
-                        'fecha' => now()->toDateTimeString(),
-                        'contenedor' => $contenedor->num_contenedor,
-                        'cotizacion_id' => $contenedor->id_cotizacion,
-                        'equipo_id' => $asignacion->id_camion ?: $asignacion->id_equipo,
-                        'accion' => 'aplicado_a_viaje_edit',
-                        'usuario_id' => auth()->id(),
-                    ];
-                    $gastoPrecarga->historial_reasignaciones = $historial;
-                    $gastoPrecarga->save();
-
-                    if (!$gastoPrecarga->vinculos()->where('tipo_vinculo', 'cotizacion')->where('vinculable_id', $contenedor->id_cotizacion)->exists()) {
-                        $gastoPrecarga->vinculos()->create(['tipo_vinculo' => 'cotizacion', 'vinculable_type' => Cotizaciones::class, 'vinculable_id' => $contenedor->id_cotizacion]);
-                    }
-                    if (!$gastoPrecarga->vinculos()->where('tipo_vinculo', 'contenedor')->where('vinculable_id', $contenedor->id)->exists()) {
-                        $gastoPrecarga->vinculos()->create(['tipo_vinculo' => 'contenedor', 'vinculable_type' => DocumCotizacion::class, 'vinculable_id' => $contenedor->id]);
-                    }
-                    if (!$gastoPrecarga->vinculos()->where('tipo_vinculo', 'asignacion')->where('vinculable_id', $asignacion->id)->exists()) {
-                        $gastoPrecarga->vinculos()->create(['tipo_vinculo' => 'asignacion', 'vinculable_type' => Asignaciones::class, 'vinculable_id' => $asignacion->id]);
-                    }
-                    if (!$gastoPrecarga->imputaciones()->where('imputable_type', Asignaciones::class)->where('imputable_id', $asignacion->id)->exists()) {
-                        $gastoPrecarga->imputaciones()->create([
-                            'fecha_imputacion' => Carbon::now()->format('Y-m-d'),
-                            'tipo_imputacion' => 'viaje',
-                            'imputable_type' => Asignaciones::class,
-                            'imputable_id' => $asignacion->id,
-                            'monto_imputado' => $gastoPrecarga->monto_total,
-                            'origen' => 'directo',
-                        ]);
-                    }
+                    $this->aplicarPrecargaAViaje($gastoPrecarga, $asignacion, $contenedor, 'aplicado_a_viaje_edit');
                     $gastosProcesadosIds[] = $gastoPrecarga->id;
                     continue;
                 }
@@ -1268,12 +1198,22 @@ class PlaneacionService
                 $gastoExistente = $gastosExistentes->firstWhere('id', $gastoId);
             }
             if (!$gastoExistente && $motivo) {
-                $gastoExistente = $gastosExistentes->first(function ($g) use ($motivo, $gastosProcesadosIds) {
+                $gastoExistente = $gastosExistentes->first(function ($g) use ($motivo, $gastosProcesadosIds, $contenedor) {
                     if (in_array($g->id, $gastosProcesadosIds)) {
+                        return false;
+                    }
+                    // Nunca reutilizar una precarga heredada como si fuera la carga propia del viaje
+                    if ($g->esPrecargaHeredada($contenedor->id_cotizacion)) {
                         return false;
                     }
                     return str_starts_with($g->concepto, $motivo);
                 });
+            }
+
+            // Precarga heredada ya aplicada: su monto y pago pertenecen al viaje origen; no se modifican desde aquí
+            if ($gastoExistente && $gastoExistente->esPrecargaHeredada($contenedor->id_cotizacion)) {
+                $gastosProcesadosIds[] = $gastoExistente->id;
+                continue;
             }
 
             $categoriaId = null;
@@ -1501,6 +1441,11 @@ class PlaneacionService
         // Eliminar gastos que ya no vienen en la solicitud
         foreach ($gastosExistentes as $gastoBorrado) {
             if (!in_array($gastoBorrado->id, $gastosProcesadosIds)) {
+                // Precarga heredada retirada del viaje: regresa al tanque sin cancelar su pago original
+                if ($this->esGastoDiesel($gastoBorrado) && $gastoBorrado->esPrecargaHeredada($contenedor->id_cotizacion)) {
+                    $this->regresarPrecargaATanque($gastoBorrado, $asignacion, $contenedor);
+                    continue;
+                }
                 foreach ($gastoBorrado->pagos()->where('estatus', '!=', 'cancelado')->get() as $pago) {
                     $fechaCancelacion = $pago->movimientoBancario?->fecha_movimiento
                         ? Carbon::parse($pago->movimientoBancario->fecha_movimiento)->format('Y-m-d')
@@ -1801,7 +1746,7 @@ class PlaneacionService
             $idDoc = $docCotizacion?->id;
             $idCot = $cotizacion?->id;
 
-            $gastoDiesel = Gasto::where(function ($q) use ($idAsig, $idDoc, $idCot) {
+            $gastosDieselPrecarga = Gasto::where(function ($q) use ($idAsig, $idDoc, $idCot) {
                 if ($idAsig) {
                     $q->where('origen_legacy_id', $idAsig)
                         ->orWhereHas('imputaciones', function ($imp) use ($idAsig) {
@@ -1847,9 +1792,11 @@ class PlaneacionService
                     ->orWhereNotNull('origen_contenedor_num')
                     ->orWhereNotNull('historial_reasignaciones');
             })
-            ->first();
+            ->orderBy('id')
+            ->get();
 
-            if ($gastoDiesel) {
+            $dieselPrecargas = [];
+            foreach ($gastosDieselPrecarga as $gastoDiesel) {
                 $historial = is_array($gastoDiesel->historial_reasignaciones)
                     ? $gastoDiesel->historial_reasignaciones
                     : (json_decode($gastoDiesel->historial_reasignaciones, true) ?? []);
@@ -1859,13 +1806,36 @@ class PlaneacionService
                     $origenContenedor = $historial[0]['contenedor'] ?? null;
                 }
 
-                $dieselPrecarga = [
-                    'monto' => $gastoDiesel->monto_total,
+                $dieselPrecargas[] = [
+                    'id' => $gastoDiesel->id,
+                    'monto' => (float) $gastoDiesel->monto_total,
                     'monto_formateado' => '$' . number_format($gastoDiesel->monto_total, 2),
+                    'litros' => $this->resolverLitrosPrecarga($gastoDiesel),
                     'historial' => $historial,
                     'origen_contenedor' => $origenContenedor ?: 'Viaje previo',
                     'origen_contenedor_num' => $origenContenedor ?: 'Viaje previo',
                     'es_activa' => (bool) $gastoDiesel->es_precarga_combustible,
+                ];
+            }
+
+            if (!empty($dieselPrecargas)) {
+                $montoTotalPrecarga = array_sum(array_column($dieselPrecargas, 'monto'));
+                $litrosTotalPrecarga = round(array_sum(array_column($dieselPrecargas, 'litros')), 3);
+                $origenesUnidos = implode(', ', array_unique(array_column($dieselPrecargas, 'origen_contenedor')));
+                $historialCombinado = [];
+                foreach ($dieselPrecargas as $dp) {
+                    $historialCombinado = array_merge($historialCombinado, $dp['historial']);
+                }
+
+                $dieselPrecarga = [
+                    'monto' => $montoTotalPrecarga,
+                    'monto_formateado' => '$' . number_format($montoTotalPrecarga, 2),
+                    'litros' => $litrosTotalPrecarga,
+                    'historial' => $historialCombinado,
+                    'origen_contenedor' => $origenesUnidos ?: 'Viaje previo',
+                    'origen_contenedor_num' => $origenesUnidos ?: 'Viaje previo',
+                    'es_activa' => collect($dieselPrecargas)->contains('es_activa', true),
+                    'items' => $dieselPrecargas,
                 ];
             }
         }
@@ -1883,6 +1853,383 @@ class PlaneacionService
             'wa_text' => $waText,
             'asignacion_id' => $asignaciones?->id,
             'diesel_precarga' => $dieselPrecarga,
+            'diesel_precargas' => $dieselPrecargas ?? [],
+        ];
+    }
+
+    /* ======================================================================
+     |  Precarga de diésel: trazabilidad multi-viaje (monto, litros, evidencia)
+     * ====================================================================== */
+
+    /**
+     * Determina si un gasto corresponde a diésel (GDI02).
+     */
+    public function esGastoDiesel(Gasto $g): bool
+    {
+        $concepto = strtolower($g->concepto ?? '');
+        return str_contains($concepto, 'diesel')
+            || str_contains($concepto, 'diésel')
+            || str_contains($g->concepto ?? '', 'GDI02')
+            || str_contains($g->origen_legacy ?? '', 'GDI02');
+    }
+
+    /**
+     * Litros que viajan con un gasto de precarga: último snapshot del historial o, para precargas
+     * legacy sin snapshot, los litros capturados en la cotización origen.
+     */
+    public function resolverLitrosPrecarga(Gasto $g): float
+    {
+        $historial = is_array($g->historial_reasignaciones) ? $g->historial_reasignaciones : [];
+        for ($i = count($historial) - 1; $i >= 0; $i--) {
+            if (isset($historial[$i]['litros']) && $historial[$i]['litros'] !== null) {
+                return round((float) $historial[$i]['litros'], 3);
+            }
+        }
+
+        if ($g->origen_cotizacion_id) {
+            return round((float) (Cotizaciones::where('id', $g->origen_cotizacion_id)->value('litros_diesel') ?? 0), 3);
+        }
+
+        return 0.0;
+    }
+
+    /**
+     * Suma los litros de todas las precargas de diésel heredadas de otros viajes aplicadas a una asignación.
+     */
+    public function obtenerLitrosPrecargasHeredadasAsignacion(int $idAsignacion, ?int $idCotizacion): float
+    {
+        if (!$idCotizacion) {
+            return 0.0;
+        }
+
+        $gastosHeredados = Gasto::where(function ($query) use ($idAsignacion) {
+            $query->where(function ($q) use ($idAsignacion) {
+                $q->where('origen_legacy_id', $idAsignacion)
+                    ->where('origen_legacy', 'like', 'asignacion_planeacion%');
+            })->orWhereHas('vinculos', function ($q) use ($idAsignacion) {
+                $q->where('vinculable_type', Asignaciones::class)
+                    ->where('vinculable_id', $idAsignacion);
+            });
+        })
+            ->whereNotNull('origen_cotizacion_id')
+            ->where('origen_cotizacion_id', '!=', $idCotizacion)
+            ->where('estatus', '!=', 'cancelado')
+            ->get();
+
+        $total = 0.0;
+        foreach ($gastosHeredados as $g) {
+            if ($this->esGastoDiesel($g)) {
+                $total += $this->resolverLitrosPrecarga($g);
+            }
+        }
+
+        return round($total, 3);
+    }
+
+    /**
+     * Extrae las rutas de comprobantes (tickets) de una precarga desde su historial JSON.
+     */
+    public function extraerComprobantesPrecarga(Gasto $gasto): array
+    {
+        $historial = is_array($gasto->historial_reasignaciones) ? $gasto->historial_reasignaciones : [];
+        $rutas = [];
+
+        foreach ($historial as $h) {
+            foreach (['evidencia', 'evidencia_origen'] as $clave) {
+                $ev = $h[$clave] ?? null;
+                if (is_array($ev) && !empty($ev['comprobantes']) && is_array($ev['comprobantes'])) {
+                    $rutas = array_merge($rutas, $ev['comprobantes']);
+                }
+            }
+        }
+
+        // Fallback para precargas legacy sin evidencia en el JSON: buscar en la cotización origen
+        if (empty($rutas) && $gasto->origen_cotizacion_id) {
+            $idContOrigen = DocumCotizacion::where('id_cotizacion', $gasto->origen_cotizacion_id)->value('id');
+            if ($idContOrigen) {
+                $idAsigOrigen = Asignaciones::where('id_contenedor', $idContOrigen)->value('id');
+                if ($idAsigOrigen) {
+                    $evOrigen = $this->obtenerEvidenciaDieselAsignacion((int) $idAsigOrigen);
+                    $rutas = array_merge($rutas, $evOrigen['comprobantes'] ?? []);
+                }
+            }
+        }
+
+        return array_values(array_unique(array_filter($rutas)));
+    }
+
+    /**
+     * Construye el desglose de litros, monto y evidencias de diésel de un viaje.
+     * Solo activa `tiene_desglose = true` cuando existe al menos una precarga heredada (2+ orígenes o precarga).
+     */
+    public function obtenerDesgloseDieselViaje(?Asignaciones $asignacion, ?Cotizaciones $cotizacion, ?string $numContenedor = null, $gastosAsignados = null): array
+    {
+        $totalLitrosCot = round((float) ($cotizacion?->litros_diesel ?? 0), 3);
+
+        if (!$asignacion || !$cotizacion) {
+            return [
+                'tiene_desglose' => false,
+                'total_litros' => $totalLitrosCot,
+                'total_monto' => 0.0,
+                'items' => [],
+            ];
+        }
+
+        if ($gastosAsignados === null) {
+            $gastosAsignados = Gasto::where(function ($query) use ($asignacion) {
+                $query->where(function ($q) use ($asignacion) {
+                    $q->where('origen_legacy_id', $asignacion->id)
+                        ->where('origen_legacy', 'like', 'asignacion_planeacion%');
+                })->orWhereHas('vinculos', function ($q) use ($asignacion) {
+                    $q->where('vinculable_type', Asignaciones::class)
+                        ->where('vinculable_id', $asignacion->id);
+                });
+            })
+                ->where('estatus', '!=', 'cancelado')
+                ->orderBy('id')
+                ->get();
+        }
+
+        $gastosDiesel = collect($gastosAsignados)->filter(fn ($g) => $this->esGastoDiesel($g))->values();
+        $precargas = $gastosDiesel->filter(fn ($g) => $g->esPrecargaHeredada($cotizacion->id))->values();
+
+        // Si no hay precargas heredadas, no mostrar información extra
+        if ($precargas->isEmpty()) {
+            return [
+                'tiene_desglose' => false,
+                'total_litros' => $totalLitrosCot,
+                'total_monto' => round((float) $gastosDiesel->sum('monto_total'), 2),
+                'items' => [],
+            ];
+        }
+
+        $propios = $gastosDiesel->filter(fn ($g) => !$g->esPrecargaHeredada($cotizacion->id))->values();
+        $litrosHeredadosTotal = 0.0;
+        $itemsPrecarga = [];
+
+        foreach ($precargas as $p) {
+            $litrosP = $this->resolverLitrosPrecarga($p);
+            $litrosHeredadosTotal += $litrosP;
+            $itemsPrecarga[] = [
+                'gasto_id' => $p->id,
+                'contenedor' => $p->origen_contenedor_num ?: 'Viaje previo',
+                'es_precarga' => true,
+                'litros' => $litrosP,
+                'monto' => round((float) $p->monto_total, 2),
+                'comprobantes' => $this->extraerComprobantesPrecarga($p),
+            ];
+        }
+
+        $items = [];
+        $litrosPropios = max(0, round($totalLitrosCot - $litrosHeredadosTotal, 3));
+        $montoPropio = round((float) $propios->sum('monto_total'), 2);
+
+        if ($propios->isNotEmpty() || $litrosPropios > 0) {
+            $evPropia = $this->obtenerEvidenciaDieselAsignacion((int) $asignacion->id);
+            $items[] = [
+                'gasto_id' => $propios->first()?->id,
+                'contenedor' => $numContenedor ?: ($cotizacion->DocCotizacion?->num_contenedor ?: 'Viaje actual'),
+                'es_precarga' => false,
+                'litros' => $litrosPropios,
+                'monto' => $montoPropio,
+                'comprobantes' => $evPropia['comprobantes'] ?? [],
+            ];
+        }
+
+        $items = array_merge($items, $itemsPrecarga);
+
+        return [
+            'tiene_desglose' => true,
+            'total_litros' => $totalLitrosCot,
+            'total_monto' => round(array_sum(array_column($items, 'monto')), 2),
+            'items' => $items,
+        ];
+    }
+
+    /**
+     * Evidencia de carga de diésel registrada para una asignación (app móvil / bitácora / gastos operador).
+     */
+    public function obtenerEvidenciaDieselAsignacion(?int $idAsignacion): array
+    {
+        if (!$idAsignacion) {
+            return [];
+        }
+
+        $rutas = [];
+        $gastosOp = GastosOperadores::withoutGlobalScope('no_eliminados')
+            ->where('id_asignacion', $idAsignacion)
+            ->where(function ($q) {
+                $q->where('tipo', 'like', '%Diesel%')->orWhere('tipo', 'like', '%diésel%')->orWhere('tipo', 'like', '%GDI02%');
+            })
+            ->get();
+        foreach ($gastosOp as $go) {
+            $rutas = array_merge($rutas, $this->normalizarRutasComprobante($go->comprobante));
+        }
+
+        $bitacora = \App\Models\BitacoraViajeOperador::where('id_asignacion', $idAsignacion)->latest('id')->first();
+        if ($bitacora) {
+            $rutas = array_merge($rutas, $this->normalizarRutasComprobante($bitacora->comprobante));
+        }
+
+        $rutas = array_values(array_unique(array_filter($rutas)));
+        if (empty($rutas) && !$bitacora) {
+            return [];
+        }
+
+        return [
+            'comprobantes' => $rutas,
+            'litros_bitacora' => $bitacora ? (float) $bitacora->litros : null,
+            'costo_bitacora' => $bitacora ? (float) $bitacora->costo : null,
+            'fecha_carga' => $bitacora && $bitacora->fecha_carga_diesel ? (string) $bitacora->fecha_carga_diesel : null,
+            'odometro' => $bitacora?->odometro,
+        ];
+    }
+
+    private function normalizarRutasComprobante($valor): array
+    {
+        if (empty($valor)) {
+            return [];
+        }
+        if (is_array($valor)) {
+            return $valor;
+        }
+        $decoded = json_decode($valor, true);
+        return is_array($decoded) ? $decoded : [$valor];
+    }
+
+    /**
+     * Aplica una precarga de diésel a un viaje, conservando los demás gastos de diésel propios del viaje.
+     * Registra en el historial el monto, litros y (para precargas legacy) la evidencia del viaje origen.
+     */
+    public function aplicarPrecargaAViaje(Gasto $gastoPrecarga, Asignaciones $asignacion, DocumCotizacion $contenedor, string $accion = 'aplicado_a_viaje'): void
+    {
+        $historial = is_array($gastoPrecarga->historial_reasignaciones) ? $gastoPrecarga->historial_reasignaciones : [];
+        $litros = $this->resolverLitrosPrecarga($gastoPrecarga);
+
+        // Precargas legacy (sin snapshot): rescatar evidencia del viaje origen antes de reasignar origen_legacy_id
+        $evidenciaOrigen = null;
+        $tieneEvidencia = collect($historial)->contains(fn ($h) => !empty($h['evidencia']));
+        if (!$tieneEvidencia && str_starts_with($gastoPrecarga->origen_legacy ?? '', 'asignacion_planeacion') && $gastoPrecarga->origen_legacy_id) {
+            $evidenciaOrigen = $this->obtenerEvidenciaDieselAsignacion((int) $gastoPrecarga->origen_legacy_id) ?: null;
+        }
+
+        $historial[] = [
+            'fecha' => now()->toDateTimeString(),
+            'contenedor' => $contenedor->num_contenedor,
+            'cotizacion_id' => $contenedor->id_cotizacion,
+            'asignacion_id' => $asignacion->id,
+            'operador_id' => $asignacion->id_operador,
+            'equipo_id' => $asignacion->id_camion ?: $asignacion->id_equipo,
+            'accion' => $accion,
+            'monto' => (float) $gastoPrecarga->monto_total,
+            'litros' => $litros,
+            'evidencia_origen' => $evidenciaOrigen,
+            'usuario_id' => auth()->id(),
+        ];
+
+        $gastoPrecarga->es_precarga_combustible = false;
+        $gastoPrecarga->origen_legacy_id = $asignacion->id;
+        $gastoPrecarga->origen_legacy = 'asignacion_planeacionGDI02 - Diesel';
+        $gastoPrecarga->historial_reasignaciones = $historial;
+        $gastoPrecarga->save();
+
+        $vinculos = [
+            ['cotizacion', Cotizaciones::class, $contenedor->id_cotizacion],
+            ['contenedor', DocumCotizacion::class, $contenedor->id],
+            ['asignacion', Asignaciones::class, $asignacion->id],
+        ];
+        foreach ($vinculos as [$tipo, $clase, $id]) {
+            if ($id && !$gastoPrecarga->vinculos()->where('tipo_vinculo', $tipo)->where('vinculable_id', $id)->exists()) {
+                $gastoPrecarga->vinculos()->create(['tipo_vinculo' => $tipo, 'vinculable_type' => $clase, 'vinculable_id' => $id]);
+            }
+        }
+
+        if (!$gastoPrecarga->imputaciones()->where('imputable_type', Asignaciones::class)->where('imputable_id', $asignacion->id)->exists()) {
+            $gastoPrecarga->imputaciones()->create([
+                'fecha_imputacion' => Carbon::now()->format('Y-m-d'),
+                'tipo_imputacion' => 'viaje',
+                'imputable_type' => Asignaciones::class,
+                'imputable_id' => $asignacion->id,
+                'monto_imputado' => $gastoPrecarga->monto_total,
+                'origen' => 'directo',
+            ]);
+        }
+    }
+
+    /**
+     * Regresa al tanque una precarga heredada que se retiró del viaje en edición (sin tocar su pago original).
+     */
+    public function regresarPrecargaATanque(Gasto $gasto, Asignaciones $asignacion, DocumCotizacion $contenedor): void
+    {
+        $idTracto = $asignacion->id_camion ?: $asignacion->id_equipo;
+
+        $gasto->vinculos()->whereIn('tipo_vinculo', ['cotizacion', 'contenedor', 'asignacion'])
+            ->whereIn('vinculable_id', array_filter([$contenedor->id_cotizacion, $contenedor->id, $asignacion->id]))
+            ->delete();
+        $gasto->imputaciones()->where('imputable_type', Asignaciones::class)->where('imputable_id', $asignacion->id)->delete();
+
+        $historial = is_array($gasto->historial_reasignaciones) ? $gasto->historial_reasignaciones : [];
+        $historial[] = [
+            'fecha' => now()->toDateTimeString(),
+            'contenedor' => $contenedor->num_contenedor,
+            'cotizacion_id' => $contenedor->id_cotizacion,
+            'asignacion_id' => $asignacion->id,
+            'equipo_id' => $idTracto,
+            'accion' => 'retirado_a_tanque',
+            'monto' => (float) $gasto->monto_total,
+            'litros' => $this->resolverLitrosPrecarga($gasto),
+            'usuario_id' => auth()->id(),
+        ];
+
+        $gasto->update([
+            'es_precarga_combustible' => true,
+            'id_equipo_precarga' => $idTracto,
+            'historial_reasignaciones' => $historial,
+        ]);
+    }
+
+    /**
+     * Precargas de diésel disponibles en el tanque de una unidad (todas, no solo la última).
+     */
+    public function obtenerPrecargasCombustibleEquipo($idEquipo): array
+    {
+        $gastos = Gasto::with(['pagos.cuentaBancaria'])
+            ->precargasDisponibles($idEquipo)
+            ->where('estatus', '!=', 'cancelado')
+            ->orderBy('id')
+            ->get();
+
+        $items = $gastos->map(function (Gasto $gasto) {
+            $primerPago = $gasto->pagos->first();
+            $bancoNombre = $primerPago?->cuentaBancaria?->nombre_banco ?? 'Banco';
+            $cuentaNum = $primerPago?->cuentaBancaria?->cuenta ? ' •••• ' . substr($primerPago->cuentaBancaria->cuenta, -4) : '';
+
+            return [
+                'id' => $gasto->id,
+                'concepto' => $gasto->concepto,
+                'monto' => floatval($gasto->monto_total),
+                'monto_formateado' => '$' . number_format($gasto->monto_total, 2),
+                'litros' => $this->resolverLitrosPrecarga($gasto),
+                'origen_contenedor' => $gasto->origen_contenedor_num,
+                'origen_contenedor_num' => $gasto->origen_contenedor_num,
+                'origen_cotizacion_id' => $gasto->origen_cotizacion_id,
+                'banco' => $primerPago ? ($bancoNombre . $cuentaNum) : 'Pre-pagado en banco',
+                'banco_id' => $primerPago?->cuenta_bancaria_id,
+                'fecha_aplicacion' => $primerPago?->fecha_pago ? Carbon::parse($primerPago->fecha_pago)->format('d/m/Y') : null,
+                'historial' => $gasto->historial_reasignaciones ?? [],
+            ];
+        })->values()->all();
+
+        $total = array_sum(array_column($items, 'monto'));
+
+        return [
+            'success' => true,
+            'tiene_precarga' => !empty($items),
+            'gasto' => $items[0] ?? null,
+            'items' => $items,
+            'total_monto' => $total,
+            'total_monto_formateado' => '$' . number_format($total, 2),
+            'total_litros' => round(array_sum(array_column($items, 'litros')), 3),
         ];
     }
 }

@@ -131,7 +131,13 @@ class PlaneacionController extends Controller
                 if ($esDiesel && !$dieselData) {
                     $itemInfo['es_precarga'] = (bool) $g->es_precarga_combustible;
                     $itemInfo['id_equipo_precarga'] = $g->id_equipo_precarga;
+                    $itemInfo['items'] = [$itemInfo];
                     $dieselData = $itemInfo;
+                } elseif ($esDiesel) {
+                    // Varios gastos de diésel (carga propia + precarga heredada): se muestran sumados
+                    $dieselData['items'][] = $itemInfo;
+                    $dieselData['monto'] += $itemInfo['monto'];
+                    $dieselData['monto_formateado'] = '$' . number_format($dieselData['monto'], 2);
                 } else {
                     $otrosGastosData[] = $itemInfo;
                 }
@@ -198,46 +204,7 @@ class PlaneacionController extends Controller
     public function combustiblePrecargadoEquipo($idEquipo)
     {
         try {
-            $gasto = \App\Models\Gasto::with(['pagos.cuentaBancaria'])
-                ->where('es_precarga_combustible', true)
-                ->where('id_equipo_precarga', $idEquipo)
-                ->where('estatus', '!=', 'cancelado')
-                ->latest()
-                ->first();
-
-            if (!$gasto) {
-                return response()->json([
-                    'success' => true,
-                    'tiene_precarga' => false,
-                    'items' => [],
-                ]);
-            }
-
-            $primerPago = $gasto->pagos->first();
-            $bancoNombre = $primerPago?->cuentaBancaria?->nombre_banco ?? 'Banco';
-            $cuentaNum = $primerPago?->cuentaBancaria?->cuenta ? ' •••• ' . substr($primerPago->cuentaBancaria->cuenta, -4) : '';
-
-            $gastoData = [
-                'id' => $gasto->id,
-                'concepto' => $gasto->concepto,
-                'monto' => floatval($gasto->monto_total),
-                'monto_formateado' => '$' . number_format($gasto->monto_total, 2),
-                'origen_contenedor' => $gasto->origen_contenedor_num,
-                'origen_contenedor_num' => $gasto->origen_contenedor_num,
-                'origen_cotizacion_id' => $gasto->origen_cotizacion_id,
-                'banco' => $primerPago ? ($bancoNombre . $cuentaNum) : 'Pre-pagado en banco',
-                'banco_id' => $primerPago?->cuenta_bancaria_id,
-                'fecha_aplicacion' => $primerPago?->fecha_pago ? Carbon::parse($primerPago->fecha_pago)->format('d/m/Y') : null,
-                'historial' => $gasto->historial_reasignaciones ?? [],
-            ];
-
-            return response()->json([
-                'success' => true,
-                'tiene_precarga' => true,
-                'gasto' => $gastoData,
-                'items' => [$gastoData],
-            ]);
-
+            return response()->json($this->planeacionService->obtenerPrecargasCombustibleEquipo($idEquipo));
         } catch (\Throwable $th) {
             return response()->json([
                 'success' => false,
@@ -442,6 +409,13 @@ class PlaneacionController extends Controller
                 ->get();
         }
 
+        $desgloseDiesel = $this->planeacionService->obtenerDesgloseDieselViaje(
+            $asignacion,
+            $cotizacion,
+            $cotizacion->DocCotizacion?->num_contenedor,
+            $gastosAsignados
+        );
+
         return view('planeacion.edit', compact(
             'cotizacion',
             'equipos',
@@ -451,7 +425,8 @@ class PlaneacionController extends Controller
             'asignacion',
             'dineroViaje',
             'gastosAsignados',
-            'comprobacionesOperador'
+            'comprobacionesOperador',
+            'desgloseDiesel'
         ));
     }
 
