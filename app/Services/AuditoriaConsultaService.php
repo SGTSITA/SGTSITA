@@ -103,4 +103,55 @@ class AuditoriaConsultaService
 
         return $logs;
     }
+
+    /**
+     * Construye las filas legibles (con old_values y new_values descifrados) para exportar a Excel.
+     * Reutiliza buscarLogs() para garantizar 100% sincronización con los filtros en pantalla.
+     */
+    public function construirFilasExportacion(array $filtros): Collection
+    {
+        $logs = $this->buscarLogs($filtros);
+
+        return $logs->map(function (ActivityLog $log) {
+            $old = AuditoriaCifrado::safeDecrypt($log->old_values);
+            $new = AuditoriaCifrado::safeDecrypt($log->new_values);
+            $old = is_array($old) ? $old : [];
+            $new = is_array($new) ? $new : [];
+
+            $campos = [];
+            if (!empty($log->campos_modificados)) {
+                $decoded = json_decode($log->campos_modificados, true);
+                $campos = is_array($decoded) ? $decoded : [$log->campos_modificados];
+            }
+
+            $keys = !empty($campos)
+                ? collect($campos)
+                : collect(array_keys($old))->merge(array_keys($new))->unique();
+
+            $lineasCambio = [];
+            foreach ($keys as $key) {
+                $vOld = $old[$key] ?? null;
+                $vNew = $new[$key] ?? null;
+                if ($vOld !== $vNew) {
+                    $strOld = is_scalar($vOld) ? (string) $vOld : ($vOld === null ? '—' : json_encode($vOld, JSON_UNESCAPED_UNICODE));
+                    $strNew = is_scalar($vNew) ? (string) $vNew : ($vNew === null ? '—' : json_encode($vNew, JSON_UNESCAPED_UNICODE));
+                    $lineasCambio[] = "{$key}: {$strOld} -> {$strNew}";
+                }
+            }
+
+            return [
+                'fecha' => $log->created_at_local ?? (string) $log->created_at,
+                'usuario' => $log->user?->name ?? 'Sistema',
+                'correo' => $log->user?->email ?? '',
+                'empresa' => $log->empresa?->nombre ?? 'Sistema',
+                'modelo' => $log->modelo_label ?: $log->model,
+                'model_id' => $log->model_id,
+                'referencia' => $log->referencia ?? '',
+                'accion' => strtoupper((string) $log->action),
+                'campos_modificados' => implode(', ', $campos),
+                'detalle_cambios' => implode("\n", $lineasCambio),
+                'ip' => $log->ip ?? '',
+            ];
+        })->values();
+    }
 }
