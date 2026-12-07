@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\ActivityLog;
 use App\Models\Cotizaciones;
 use App\Models\DocumCotizacion;
+use App\Services\CotizacionesService;
 use Illuminate\Console\Command;
 
 class AuditoriaTipoViajeCommand extends Command
@@ -18,11 +19,13 @@ class AuditoriaTipoViajeCommand extends Command
     protected $signature = 'auditoria:tipo-viaje
         {--contenedores= : Lista separada por comas de contenedores o sufijos a buscar por LIKE (por defecto usa la lista reportada)}
         {--campo=tipo_viaje_seleccion : Campo a buscar en campos_modificados}
-        {--csv= : (Opcional) Ruta de archivo CSV donde exportar el reporte}';
+        {--csv= : (Opcional) Ruta de archivo CSV donde exportar el reporte}
+        {--revertir-local : Regresar a modalidad local los contenedores encontrados en local_to_foraneo (solo los no planeados)}
+        {--dry-run : Simular --revertir-local sin modificar la base de datos}';
 
-    protected $description = 'Busca en activity_log modificaciones del campo tipo_viaje_seleccion para una lista de contenedores (LIKE) mostrando quién, cuándo y de qué valor a qué valor cambió.';
+    protected $description = 'Busca en activity_log modificaciones del campo tipo_viaje_seleccion para una lista de contenedores (LIKE) y opcionalmente los revierte de local_to_foraneo a local.';
 
-    public function handle(): int
+    public function handle(CotizacionesService $cotizacionesService): int
     {
         $campo = trim((string) $this->option('campo')) ?: 'tipo_viaje_seleccion';
         $rawList = trim((string) $this->option('contenedores'));
@@ -51,7 +54,7 @@ class AuditoriaTipoViajeCommand extends Command
 
         $cotIds = $docs->pluck('id_cotizacion')->filter()->unique()->values()->all();
         $cotizacionesMap = Cotizaciones::whereIn('id', $cotIds)
-            ->select(['id', 'tipo_viaje_seleccion', 'estatus', 'estatus_maniobra_id', 'en_patio'])
+            ->select(['id', 'tipo_viaje_seleccion', 'estatus', 'estatus_maniobra_id', 'en_patio', 'estatus_planeacion'])
             ->get()
             ->keyBy('id');
 
@@ -179,6 +182,79 @@ class AuditoriaTipoViajeCommand extends Command
             } else {
                 $this->error("No se pudo escribir el archivo CSV en: {$csvPath}");
             }
+        }
+
+        // 5. Reversión opcional de local_to_foraneo -> local
+        if ($this->option('revertir-local')) {
+            $dryRun = (bool) $this->option('dry-run');
+            $this->newLine();
+            $this->info('=== Reversión a modalidad LOCAL ===');
+            if ($dryRun) {
+                $this->warn('MODO DRY-RUN: No se modificará ningún registro en la base de datos.');
+            }
+
+            $candidatos = [];
+            $omitidos = [];
+
+            foreach ($docs as $d) {
+                $cot = $cotizacionesMap->get($d->id_cotizacion);
+                if (!$cot) {
+                    continue;
+                }
+
+                if ($cot->tipo_viaje_seleccion !== 'local_to_foraneo') {
+                    $omitidos[] = [$d->id_cotizacion, $d->num_contenedor, $cot->tipo_viaje_seleccion, $cot->estatus, 'Ya no es local_to_foraneo'];
+                    continue;
+                }
+
+                if (!empty($cot->estatus_planeacion) && (int) $cot->estatus_planeacion === 1) {
+                    $omitidos[] = [$d->id_cotizacion, $d->num_contenedor, $cot->tipo_viaje_seleccion, $cot->estatus, 'Ya está planeado en foráneo'];
+                    continue;
+                }
+
+                if (!in_array($cot->estatus, ['Documentos Faltantes', 'Pendiente'], true)) {
+                    $omitidos[] = [$d->id_cotizacion, $d->num_contenedor, $cot->tipo_viaje_seleccion, $cot->estatus, "Estatus '{$cot->estatus}' no reversible automáticamente"];
+                    continue;
+                }
+
+                $candidatos[] = [
+                    'id' => $cot->id,
+                    'contenedor' => $d->num_contenedor,
+                    'tipo_actual' => $cot->tipo_viaje_seleccion,
+                    'estatus_actual' => $cot->estatus,
+                    'maniobra_id' => $cot->estatus_maniobra_id,
+                ];
+            }
+
+            if (!empty($omitidos)) {
+                $this->comment('Omitidos (no se tocarán):');
+                $this->table(['Cot ID', 'Contenedor', 'Tipo Actual', 'Estatus Actual', 'Motivo'], $omitidos);
+            }
+
+            if (empty($candidatos)) {
+                $this->warn('No hay contenedores elegibles para revertir a local.');
+                return self::SUCCESS;
+            }
+
+            $this->info('Contenedores a revertir a LOCAL (tipo_viaje_seleccion=local, en_patio=1, estatus=Documentos Faltantes, fecha_entrega=null):');
+            $this->table(
+                ['Cot ID', 'Contenedor', 'Tipo Actual', 'Estatus Actual', 'Maniobra ID'],
+                array_map('array_values', $candidatos)
+            );
+
+            if ($dryRun) {
+                $this->comment('Simulación finalizada sin cambios. Para aplicar realmente, ejecute sin --dry-run.');
+                return self::SUCCESS;
+            }
+
+            if (!$this->confirm('¿Confirma revertir ' . count($candidatos) . ' contenedor(es) a modalidad LOCAL?', false)) {
+                $this->warn('Reversión cancelada por el usuario.');
+                return self::SUCCESS;
+            }
+
+            $idsRevertir = array_column($candidatos, 'id');
+            $res = $cotizacionesService->revertirForaneo($idsRevertir, null);
+            $this->info(($res['Mensaje'] ?? 'Reversión completada.') . ' Total revertidos: ' . count($idsRevertir));
         }
 
         return self::SUCCESS;
