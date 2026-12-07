@@ -65,14 +65,17 @@
                     </div>
 
                     <div class="row g-2 mb-3 align-items-end">
-                        <div class="col-md-9">
+                        <div class="col-md-8">
                             <label class="form-label mb-1">Contenedores / Referencias <small class="text-muted">(uno o varios separados por coma, espacio o salto de línea — busca por LIKE sin límite de fechas)</small></label>
                             <textarea id="contenedor" class="form-control" rows="2"
                                 placeholder="Ej: ISZ24, ISZ25, IS491, S508, ZVD30..."></textarea>
                         </div>
-                        <div class="col-md-3 d-flex gap-2">
-                            <button class="btn btn-primary w-100 mb-0" id="btnBuscar">
+                        <div class="col-md-4 d-flex gap-2">
+                            <button class="btn btn-primary flex-fill mb-0" id="btnBuscar">
                                 Buscar
+                            </button>
+                            <button class="btn btn-success flex-fill mb-0" id="btnExportarExcel" type="button" title="Exportar resultados filtrados a Excel">
+                                Exportar Excel
                             </button>
                             <button class="btn btn-outline-secondary mb-0" id="btnLimpiarFiltros" type="button" title="Limpiar filtros">
                                 Limpiar
@@ -176,7 +179,7 @@
             }
         });
 
-        function cargarDatos(page = 1) {
+        function buildAuditoriaParams(page = 1) {
             const params = new URLSearchParams({
                 page
             });
@@ -209,6 +212,17 @@
                     params.append('modulo', modulos);
                 }
             }
+
+            return params;
+        }
+
+        document.getElementById('btnExportarExcel').addEventListener('click', function() {
+            const params = buildAuditoriaParams(1);
+            window.location.href = `/admin/auditoria-data/export-excel?${params.toString()}`;
+        });
+
+        function cargarDatos(page = 1) {
+            const params = buildAuditoriaParams(page);
 
             fetch(`/admin/auditoria-data/inicial?${params}`)
                 .then(r => r.json())

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exports\AuditoriaLogsExport;
 use App\Models\ActivityLog;
 use App\Models\Empresas;
 use Illuminate\Support\Facades\Auth;
@@ -11,6 +12,7 @@ use App\Services\AuditoriaModelMapperService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Http\Request;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Maatwebsite\Excel\Facades\Excel;
 
 class AuditoriaController extends Controller
 {
@@ -60,6 +62,18 @@ class AuditoriaController extends Controller
         }
 
         return $this->consultaService->buscarLogs($request->all());
+    }
+
+    public function exportExcel(Request $request)
+    {
+        if (!Auth::user()->es_admin) {
+            abort(403);
+        }
+
+        $filas = $this->consultaService->construirFilasExportacion($request->all());
+        $nombreArchivo = 'auditoria_' . now('America/Mexico_City')->format('Ymd_His') . '.xlsx';
+
+        return Excel::download(new AuditoriaLogsExport($filas), $nombreArchivo);
     }
 
     public function show($id)
