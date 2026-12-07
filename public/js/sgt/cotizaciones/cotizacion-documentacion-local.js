@@ -196,9 +196,16 @@ const gridOptions = {
         }
 
         const hayForaneos = rows.some((r) => r.convertido_foraneo);
+        const sinDocumentos = rows.filter((r) => !r.BoletaLiberacion || !r.DODA);
 
         if (hayForaneos) {
             motivoBloqueo = "No puedes convertir registros que ya son foráneos";
+            bloquearBoton(btn);
+        } else if (sinDocumentos.length > 0) {
+            const lista = sinDocumentos
+                .map((r) => r.NumContenedor || `ID #${r.id}`)
+                .join(", ");
+            motivoBloqueo = `No puedes convertir a foráneo sin DODA y Boleta de Liberación (${lista})`;
             bloquearBoton(btn);
         } else {
             motivoBloqueo = "";
@@ -634,7 +641,7 @@ function getContenedoresPendientes(estatus = "Local") {
         .getAttribute("content");
 
     const validarForaneos = document.getElementById("validar_foraneos");
-    const OcultarForaneos = validarForaneos ? validarForaneos.value : 0;
+    const OcultarForaneos = validarForaneos ? (validarForaneos.checked ? 1 : 0) : 0;
     $.ajax({
         url: "/viajes/documents/pending-local",
         type: "post",

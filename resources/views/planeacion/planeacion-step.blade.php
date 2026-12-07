@@ -412,6 +412,7 @@
                 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css" />
                 <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
                 <script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/l10n/es.js"></script>
+                <script src="/js/sgt/planeacion/precarga-diesel.js?v={{ filemtime(public_path('js/sgt/planeacion/precarga-diesel.js')) }}"></script>
                 <script>
                     document.addEventListener('DOMContentLoaded', function() {
                         flatpickr(".dateInput", {
@@ -571,19 +572,6 @@
                                 conceptoInput.required = false;
                                 conceptoInput.value = '';
                             }
-
-                            if (e.target.value === 'GDI02' && typeof gastoPrecargaDisponible !== 'undefined' && gastoPrecargaDisponible) {
-                                row.dataset.gastoId = gastoPrecargaDisponible.id;
-                                let idInp = row.querySelector('.gasto-id-input');
-                                if (!idInp) {
-                                    idInp = document.createElement('input');
-                                    idInp.type = 'hidden';
-                                    idInp.className = 'gasto-id-input';
-                                    idInp.name = 'gasto_id[]';
-                                    row.prepend(idInp);
-                                }
-                                idInp.value = gastoPrecargaDisponible.id;
-                            }
                             actualizarDisponibles();
                         }
                     });
@@ -599,7 +587,7 @@
 
                     function actualizarDisponibles() {
                         const selects = Array.from(container.querySelectorAll('select[name="gasto_nombre[]"]'));
-                        const seleccionados = selects.map(s => s.value).filter(v => v !== '' && v !== 'OTR01');
+                        const seleccionados = selects.map(s => s.value).filter(v => v !== '' && v !== 'OTR01' && v !== 'GDI02');
 
                         selects.forEach((select) => {
                             const valorActual = select.value;
@@ -627,130 +615,25 @@
 
                     // Detección de Precarga de Combustible al seleccionar o cambiar Unidad
                     const camionSelect = document.getElementById("cmbCamion");
-                    const alertaPrecarga = document.getElementById("contenedorAlertaPrecarga");
-                    const textoPrecarga = document.getElementById("textoAlertaPrecarga");
-                    const btnAplicarPrecarga = document.getElementById("btnAplicarPrecarga");
-                    let gastoPrecargaDisponible = null;
-
-                    function verificarPrecargaUnidad(idEquipo) {
-                        if (!idEquipo) {
-                            if (alertaPrecarga) alertaPrecarga.style.display = "none";
-                            gastoPrecargaDisponible = null;
-                            return;
-                        }
-
-                        fetch(`/planeaciones/equipos/${idEquipo}/combustible-precargado`)
-                            .then(res => res.json())
-                            .then(data => {
-                                const items = data.items || (data.gasto ? [data.gasto] : []);
-                                if (data.success && data.tiene_precarga && items.length > 0) {
-                                    gastoPrecargaDisponible = items[0];
-                                    if (textoPrecarga) {
-                                        const orig = gastoPrecargaDisponible.origen_contenedor_num ? ` (Contenedor origen: <b>${gastoPrecargaDisponible.origen_contenedor_num}</b>)` : '';
-                                        textoPrecarga.innerHTML = `La unidad cuenta con <b>${gastoPrecargaDisponible.monto_formateado}</b> de Diésel precargado en tanque disponible${orig}.`;
-                                    }
-                                    if (alertaPrecarga) alertaPrecarga.style.display = "block";
-                                } else {
-                                    gastoPrecargaDisponible = null;
-                                    if (alertaPrecarga) alertaPrecarga.style.display = "none";
-                                }
-                            })
-                            .catch(() => {
-                                gastoPrecargaDisponible = null;
-                                if (alertaPrecarga) alertaPrecarga.style.display = "none";
-                            });
-                    }
-
-                    if (camionSelect) {
-                        camionSelect.addEventListener("change", function() {
-                            verificarPrecargaUnidad(this.value);
-                        });
-                        if (window.jQuery) {
-                            $(camionSelect).on("change select2:select", function() {
-                                verificarPrecargaUnidad($(this).val());
-                            });
-                        }
-                        if (camionSelect.value) {
-                            verificarPrecargaUnidad(camionSelect.value);
-                        }
-                    }
+                    const precargaCtrl = window.SgtPrecargaDiesel ? window.SgtPrecargaDiesel.init({
+                        container: container,
+                        botonGastos: botonGastos,
+                        camionSelect: camionSelect,
+                        alerta: document.getElementById("contenedorAlertaPrecarga"),
+                        texto: document.getElementById("textoAlertaPrecarga"),
+                        btnAplicar: document.getElementById("btnAplicarPrecarga"),
+                        litrosInputId: "litros_diesel"
+                    }) : null;
 
                     // También verificar cuando se avanza al paso de viaje propio o se selecciona propio
                     const nextTwoBtn = document.getElementById('nextTwo');
-                    if (nextTwoBtn) {
+                    if (nextTwoBtn && precargaCtrl) {
                         nextTwoBtn.addEventListener('click', function() {
                             setTimeout(() => {
                                 if (camionSelect && camionSelect.value) {
-                                    verificarPrecargaUnidad(camionSelect.value);
+                                    precargaCtrl.verificar(camionSelect.value);
                                 }
                             }, 200);
-                        });
-                    }
-
-                    if (btnAplicarPrecarga) {
-                        btnAplicarPrecarga.addEventListener("click", function() {
-                            if (!gastoPrecargaDisponible) return;
-
-                            let filaDiesel = null;
-                            container.querySelectorAll('.gasto-item').forEach(row => {
-                                const sel = row.querySelector('.gasto-select');
-                                if (sel && sel.value === 'GDI02') {
-                                    filaDiesel = row;
-                                }
-                            });
-
-                            if (!filaDiesel) {
-                                if (botonGastos) {
-                                    botonGastos.click();
-                                    filaDiesel = container.querySelector('.gasto-item:last-child');
-                                }
-                            }
-
-                            if (filaDiesel) {
-                                filaDiesel.dataset.gastoId = gastoPrecargaDisponible.id;
-                                let idInput = filaDiesel.querySelector('.gasto-id-input');
-                                if (!idInput) {
-                                    idInput = document.createElement('input');
-                                    idInput.type = 'hidden';
-                                    idInput.className = 'gasto-id-input';
-                                    idInput.name = 'gasto_id[]';
-                                    filaDiesel.prepend(idInput);
-                                }
-                                idInput.value = gastoPrecargaDisponible.id;
-
-                                const selMotivo = filaDiesel.querySelector('.gasto-select');
-                                if (selMotivo) {
-                                    selMotivo.value = 'GDI02';
-                                    selMotivo.dispatchEvent(new Event('change'));
-                                }
-
-                                const inputMonto = filaDiesel.querySelector('input[name="gasto_monto[]"]');
-                                if (inputMonto) inputMonto.value = gastoPrecargaDisponible.monto;
-
-                                const chkPago = filaDiesel.querySelector('.pagoInmediatoCheck');
-                                if (chkPago) {
-                                    chkPago.checked = false;
-                                    chkPago.dispatchEvent(new Event('change'));
-                                }
-
-                                let badgePrecarga = filaDiesel.querySelector('.badge-precarga-live');
-                                if (!badgePrecarga) {
-                                    badgePrecarga = document.createElement('div');
-                                    badgePrecarga.className = 'mt-1 badge-precarga-live';
-                                    selMotivo.parentElement.appendChild(badgePrecarga);
-                                }
-                                badgePrecarga.innerHTML = `<span class="badge badge-sm bg-gradient-info text-white"><i class="fas fa-gas-pump me-1"></i> Precarga aplicada: <b>${gastoPrecargaDisponible.origen_contenedor_num || 'Viaje previo'}</b></span>`;
-
-                                Swal.fire({
-                                    icon: 'success',
-                                    title: 'Precarga aplicada',
-                                    text: `Se aplicó el diésel precargado (${gastoPrecargaDisponible.monto_formateado}) a la planeación del viaje. No requerirá salida de banco.`,
-                                    timer: 2500,
-                                    showConfirmButton: false
-                                });
-
-                                if (alertaPrecarga) alertaPrecarga.style.display = "none";
-                            }
                         });
                     }
                 </script>

@@ -373,12 +373,17 @@ class GpsCompanyController extends Controller
                 $config = $gps->empresas->first();
 
                 return [
-                    'id'        => $gps->id,
-                    'nombre'    => $gps->nombre,
-                    'url'       => $gps->url,
-                    'estado'    => $config ? ($config->estado ? 'Activo' : 'Inactivo') : 'No configurado',
-                    'config_id' => $config?->id,
-                    'deleted_at' => $gps->deleted_at,
+                    'id'           => $gps->id,
+                    'nombre'       => $gps->nombre,
+                    'url'          => $gps->url,
+                    'url_conexion' => $gps->url_conexion,
+                    'telefono'     => $gps->telefono,
+                    'correo'       => $gps->correo,
+                    'contacto'     => $gps->contacto,
+                    'icono'        => $gps->icono,
+                    'estado'       => $config ? ($config->estado ? 'Activo' : 'Inactivo') : 'No configurado',
+                    'config_id'    => $config?->id,
+                    'deleted_at'   => $gps->deleted_at,
                 ];
             });
     }
@@ -386,19 +391,67 @@ class GpsCompanyController extends Controller
 
     public function store(Request $request)
     {
-        return GpsCompany::create($request->all());
+        $request->validate([
+            'nombre'       => 'required|string|max:255',
+            'url'          => 'required|string|max:255',
+            'url_conexion' => 'nullable|string|max:255',
+            'telefono'     => 'nullable|string|max:50',
+            'correo'       => 'nullable|email|max:255',
+            'contacto'     => 'nullable|string|max:255',
+            'icono'        => 'nullable|image|mimes:png,jpg,jpeg,webp,gif,svg|max:2048',
+        ]);
+
+        $data = $request->only(['nombre', 'url', 'url_conexion', 'telefono', 'correo', 'contacto']);
+
+        if ($request->hasFile('icono')) {
+            $data['icono'] = $this->guardarIconoProveedor($request->file('icono'), $data['nombre']);
+        }
+
+        $company = GpsCompany::create($data);
+
+        return response()->json(['success' => true, 'data' => $company]);
     }
 
     public function update(Request $request, $id)
     {
         $company = GpsCompany::findOrFail($id);
 
-        // Descarta campos que no deben actualizarse
-        $data = $request->except(['_token', '_method', 'id']);
+        $request->validate([
+            'nombre'       => 'required|string|max:255',
+            'url'          => 'required|string|max:255',
+            'url_conexion' => 'nullable|string|max:255',
+            'telefono'     => 'nullable|string|max:50',
+            'correo'       => 'nullable|email|max:255',
+            'contacto'     => 'nullable|string|max:255',
+            'icono'        => 'nullable|image|mimes:png,jpg,jpeg,webp,gif,svg|max:2048',
+        ]);
+
+        // Descarta campos que no deben actualizarse ni pisar el icono si no se subió archivo nuevo
+        $data = $request->only(['nombre', 'url', 'url_conexion', 'telefono', 'correo', 'contacto']);
+
+        if ($request->hasFile('icono')) {
+            $data['icono'] = $this->guardarIconoProveedor($request->file('icono'), $data['nombre']);
+        }
 
         $company->update($data);
 
         return response()->json(['success' => true, 'data' => $company]);
+    }
+
+    private function guardarIconoProveedor(\Illuminate\Http\UploadedFile $file, string $nombre): string
+    {
+        $destino = public_path('assets/icons');
+        if (!is_dir($destino)) {
+            mkdir($destino, 0755, true);
+        }
+
+        $extension = strtolower($file->getClientOriginalExtension() ?: 'png');
+        $slug = \Illuminate\Support\Str::slug($nombre) ?: 'gps-provider';
+        $filename = $slug . '-' . time() . '.' . $extension;
+
+        $file->move($destino, $filename);
+
+        return $filename;
     }
 
 

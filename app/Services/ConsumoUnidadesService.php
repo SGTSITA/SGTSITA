@@ -72,7 +72,55 @@ class ConsumoUnidadesService
         $tipoConsumo = $data['tipo_consumo'] ?? 'diesel';
         $refresh = isset($data['refresh']) && filter_var($data['refresh'], FILTER_VALIDATE_BOOLEAN);
 
-        $rows = $asignacionesBase->map(function ($asignacion, $index) use ($asignacionesParaCalculo, $tipoConsumo, $refresh) {
+        // Pre-detección en lote de asignaciones que tienen precargas heredadas (evita N+1 en viajes normales)
+        $desglosePorAsignacion = [];
+        if ($tipoConsumo === 'diesel' && $asignacionesParaCalculo->isNotEmpty()) {
+            $asigIdsAll = $asignacionesParaCalculo->pluck('id')->all();
+            $asigsConPrecarga = \App\Models\Gasto::whereNotNull('origen_cotizacion_id')
+                ->where('estatus', '!=', 'cancelado')
+                ->where(function ($q) use ($asigIdsAll) {
+                    $q->whereIn('origen_legacy_id', $asigIdsAll)
+                        ->where('origen_legacy', 'like', 'asignacion_planeacion%')
+                        ->orWhereHas('vinculos', function ($vq) use ($asigIdsAll) {
+                            $vq->where('vinculable_type', Asignaciones::class)
+                                ->whereIn('vinculable_id', $asigIdsAll);
+                        });
+                })
+                ->with(['vinculos' => function ($vq) use ($asigIdsAll) {
+                    $vq->where('vinculable_type', Asignaciones::class)
+                        ->whereIn('vinculable_id', $asigIdsAll);
+                }])
+                ->get();
+
+            $idsDetectados = [];
+            foreach ($asigsConPrecarga as $gp) {
+                if ($gp->origen_legacy_id && in_array($gp->origen_legacy_id, $asigIdsAll)) {
+                    $idsDetectados[$gp->origen_legacy_id] = true;
+                }
+                foreach ($gp->vinculos as $v) {
+                    $idsDetectados[$v->vinculable_id] = true;
+                }
+            }
+
+            if (!empty($idsDetectados)) {
+                $planeacionService = app(\App\Services\PlaneacionService::class);
+                foreach ($asignacionesParaCalculo as $asigTmp) {
+                    if (!isset($idsDetectados[$asigTmp->id])) {
+                        continue;
+                    }
+                    $desgloseTmp = $planeacionService->obtenerDesgloseDieselViaje(
+                        $asigTmp,
+                        $asigTmp->Contenedor?->Cotizacion,
+                        $asigTmp->Contenedor?->num_contenedor
+                    );
+                    if (!empty($desgloseTmp['tiene_desglose'])) {
+                        $desglosePorAsignacion[$asigTmp->id] = $desgloseTmp;
+                    }
+                }
+            }
+        }
+
+        $rows = $asignacionesBase->map(function ($asignacion, $index) use ($asignacionesParaCalculo, $tipoConsumo, $refresh, $desglosePorAsignacion) {
             $contenedor = $asignacion->Contenedor;
             $cotizacion = $contenedor?->Cotizacion;
 
@@ -567,6 +615,8 @@ class ConsumoUnidadesService
 
                 'litros_capturados_viaje' => round($litrosCapturadosViaje, 3),
                 'litros_calculo_consumo' => round($litrosCalculoConsumo, 3),
+                'desglose_litros_diesel' => $desglosePorAsignacion[$asignacion->id] ?? null,
+                'desglose_litros_calculo' => $siguienteAsignacion ? ($desglosePorAsignacion[$siguienteAsignacion->id] ?? null) : null,
 
                 /*
                  * Alias por compatibilidad con vistas anteriores.

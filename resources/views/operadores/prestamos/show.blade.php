@@ -96,7 +96,8 @@
 
                                     @if ($p->etiqueta_origen)
                                         <div class="mt-1">
-                                            <span class="badge bg-info text-dark" style="font-size: 0.72rem; white-space: normal;">
+                                            <span class="badge bg-info bg-opacity-25 text-dark border border-info-subtle"
+                                                style="font-size: 0.64rem; padding: 2px 6px; font-weight: 500; white-space: normal; line-height: 1.2;">
                                                 {{ $p->etiqueta_origen }}
                                             </span>
                                         </div>

@@ -1013,8 +1013,22 @@ class GastosService
                 ->where('origen_legacy', $data['origen_legacy'])
                 ->where('origen_legacy_id', $data['origen_legacy_id']);
 
-            if (str_starts_with($data['origen_legacy'], 'asignacion_planeacion') && !empty($data['concepto'])) {
-                $query->where('concepto', $data['concepto']);
+            if (str_starts_with($data['origen_legacy'], 'asignacion_planeacion')) {
+                if (!empty($data['concepto'])) {
+                    $query->where('concepto', $data['concepto']);
+                }
+
+                // Nunca sobrescribir una precarga de diésel heredada de otro viaje al registrar el gasto propio
+                $idCotizacionActual = null;
+                if (!empty($data['vinculos']) && is_array($data['vinculos'])) {
+                    foreach ($data['vinculos'] as $v) {
+                        if (($v['tipo_vinculo'] ?? null) === 'cotizacion' && !empty($v['vinculable_id'])) {
+                            $idCotizacionActual = (int) $v['vinculable_id'];
+                            break;
+                        }
+                    }
+                }
+                $query->sinPrecargaHeredada($idCotizacionActual);
             }
 
             return $query->first();

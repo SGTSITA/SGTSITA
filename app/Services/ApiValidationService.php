@@ -1143,7 +1143,9 @@ class ApiValidationService
 
         if ($cotizacion) {
             if (!$dieselPagadoExistente && isset($data['litros'])) {
-                $cotizacion->litros_diesel = $data['litros'];
+                $litrosHeredados = app(\App\Services\PlaneacionService::class)
+                    ->obtenerLitrosPrecargasHeredadasAsignacion($idAsignacion, $cotizacion->id);
+                $cotizacion->litros_diesel = round(floatval($data['litros']) + $litrosHeredados, 3);
             }
             if (!$ureaPagadaExistente && isset($data['litros_urea'])) {
                 $cotizacion->litros_urea = $data['litros_urea'];
@@ -2538,6 +2540,9 @@ class ApiValidationService
 
     private function verificarGastoPagado(int $idAsignacion, string $tipoConcepto): bool
     {
+        $idContenedor = \App\Models\Asignaciones::where('id', $idAsignacion)->value('id_contenedor');
+        $idCotizacion = $idContenedor ? DocumCotizacion::where('id', $idContenedor)->value('id_cotizacion') : null;
+
         return \App\Models\Gasto::where(function($q) use ($idAsignacion, $tipoConcepto) {
                 $q->where(function($q2) use ($idAsignacion, $tipoConcepto) {
                     $q2->where('origen_legacy_id', $idAsignacion)
@@ -2549,6 +2554,7 @@ class ApiValidationService
                        ->where('vinculable_id', $idAsignacion);
                 })->where('concepto', 'like', "%{$tipoConcepto}%");
             })
+            ->sinPrecargaHeredada($idCotizacion)
             ->where(function($q) {
                 $q->whereIn('estatus', ['pagado', 'pagado_parcial'])
                   ->orWhereHas('pagos', function($q2) {
