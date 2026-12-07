@@ -2129,7 +2129,9 @@ class PlaneacionService
 
         $gastoPrecarga->es_precarga_combustible = false;
         $gastoPrecarga->origen_legacy_id = $asignacion->id;
-        $gastoPrecarga->origen_legacy = 'asignacion_planeacionGDI02 - Diesel';
+        // Sufijo único por gasto para evitar colisión con gastos_legacy_unique cuando el viaje destino
+        // ya cuenta con su propia carga de diésel o recibe múltiples precargas heredadas.
+        $gastoPrecarga->origen_legacy = 'asignacion_planeacionGDI02 - Diesel [precarga#' . $gastoPrecarga->id . ']';
         $gastoPrecarga->historial_reasignaciones = $historial;
         $gastoPrecarga->save();
 
