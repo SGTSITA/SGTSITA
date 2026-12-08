@@ -9,6 +9,18 @@ use Illuminate\Support\Facades\DB;
 
 class PermisosController extends Controller
 {
+    public function __construct()
+    {
+        $this->middleware(function ($request, $next) {
+            $user = auth()->user();
+            if (!$user || ((int) $user->es_admin !== 1 && !$user->can('roles-permisos-users'))) {
+                abort(403, 'No autorizado para gestionar permisos.');
+            }
+
+            return $next($request);
+        });
+    }
+
     public function index()
     {
         return redirect()->route('roles.create');

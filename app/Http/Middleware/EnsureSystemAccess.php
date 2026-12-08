@@ -36,6 +36,17 @@ class EnsureSystemAccess
          * Todo lo demás lo tratamos como SGT.
          */
         if ($request->user()->can('SGT-Acceso')) {
+            /*
+             * Frontera de seguridad para usuarios externos de cliente (MEC):
+             * Un usuario con id_cliente > 0 (y no admin) únicamente puede acceder
+             * a sus módulos MEC/externos y endpoints compartidos permitidos.
+             */
+            if ((int) $request->user()->id_cliente > 0 && (int) $request->user()->es_admin !== 1) {
+                if (!$this->esRutaPermitidaClienteExterno($request)) {
+                    abort(403, 'No autorizado para acceder a módulos internos del sistema.');
+                }
+            }
+
             return $next($request);
         }
 
@@ -70,11 +81,9 @@ class EnsureSystemAccess
         if ($request->routeIs([
             'login',
             'login.custom',
-            'register-user',
-            'register.custom',
+            'logout',
             'signout',
             'aviso-privacidad',
-            'google.redirect',
         ])) {
             return true;
         }
@@ -87,12 +96,9 @@ class EnsureSystemAccess
             '/',
             'login',
             'custom-login',
-            'registration',
-            'custom-registration',
+            'logout',
             'signout',
             'aviso-privacidad',
-            'auth/google',
-            'auth/google/callback',
 
             /*
              * Rutas externas / compartidas que parecen públicas en tu web.php.
@@ -105,7 +111,84 @@ class EnsureSystemAccess
             'coordenadas/mapa_rastreo_varios',
             'coordenadas/conboys/encontrar',
             'coordenadas/conboys/getconvoy/*',
-            'coordenadas/conboys/agregar'
+            'coordenadas/conboys/agregar',
+            'externos/*'
+        );
+    }
+
+    private function esRutaPermitidaClienteExterno(Request $request): bool
+    {
+        if ($request->routeIs([
+            'dashboard',
+            'logout',
+            'signout',
+            'session.keepalive',
+            'configmec',
+            'configmec.update',
+            'contactos.*',
+            'notificaciones.*',
+            'planeacion.info',
+            'store.cotizaciones',
+            'update.single',
+            'store.cotizacioneslocal',
+            'update.singlelocal',
+            'update.cotizaciones',
+            'viajes.*',
+            'mis.*',
+            'documents.*',
+            'lista.patiolocal',
+            'maniobras.*',
+            'local.*',
+            'cfdi.*',
+            'subcliente.*',
+            'client.subcliente.list',
+            'upadate.subcliente',
+            'ver.extcoordenadamapa',
+            'seach.extcoordenadas',
+            'extcompartircoor',
+            'extsearchDoctos',
+            'exrastrearContenedor',
+            'exindex.conboys',
+            'exfind-convoy',
+            'extHistorialUbicaciones',
+            'ext_index_documentos.reporteria',
+            'ext_advance_documentos.buscador',
+            'ext_export_documentos.export',
+            'externos.*',
+        ])) {
+            return true;
+        }
+
+        return $request->is(
+            'dashboard',
+            'logout',
+            'signout',
+            'session/keep-alive',
+            'gps',
+            'mec/*',
+            'viajes/*',
+            'contenedores/*',
+            'clientes/*',
+            'coordenadas/*',
+            'api/coordenadas/*',
+            'cotizacion/*/acceso',
+            'cotizacion/*/acceso/revocar',
+            'documentos_ext/*',
+            'externos/*',
+            'configmec',
+            'configmec/*',
+            'contactos',
+            'contactos/*',
+            'notificaciones',
+            'notificaciones/*',
+            'planeaciones/monitor/board/info-viaje',
+            'cotizaciones/transformar/full',
+            'cotizaciones/transformar/foraneo',
+            'cotizaciones/store',
+            'cotizaciones/store-local',
+            'cotizaciones/single-update/*',
+            'cotizaciones/single-update-local/*',
+            'cotizaciones/update/*'
         );
     }
 }

@@ -41,42 +41,15 @@ Route::get('aviso-privacidad', function () {
 // Route::get('dashboard', [App\Http\Controllers\CustomAuthController::class, 'dashboard']);
 Route::get('login', [App\Http\Controllers\CustomAuthController::class, 'index'])->name('login');
 Route::post('custom-login', [App\Http\Controllers\CustomAuthController::class, 'customLogin'])->name('login.custom');
-Route::get('registration', [App\Http\Controllers\CustomAuthController::class, 'registration'])->name('register-user');
-Route::post('custom-registration', [App\Http\Controllers\CustomAuthController::class, 'customRegistration'])->name('register.custom');
-//google
-Route::get('/auth/google', function () {
-    return Socialite::driver('google')->redirect();
-})->name('google.redirect');
-
-// Callback de Google
-Route::get('/auth/google/callback', function () {
-    $googleUser = Socialite::driver('google')->user();
-
-    $user = \App\Models\User::where('email', $googleUser->getEmail())->first();
-
-    if ($user) {
-        // Solo actualiza los datos de Google, sin tocar la contraseña
-        $user->update([
-            'google_id' => $googleUser->getId(),
-            'avatar' => $googleUser->getAvatar(),
-            'name' => $googleUser->getName(),
-        ]);
-    } else {
-        // Usuario nuevo desde Google
-        $user = \App\Models\User::create([
-            'email' => $googleUser->getEmail(),
-            'name' => $googleUser->getName(),
-            'google_id' => $googleUser->getId(),
-            'avatar' => $googleUser->getAvatar(),
-            'password' => Hash::make(Str::random(24)),
-            'id_empresa' => 1,
-            'id_cliente' => 0,
-        ]);
-    }
-
-    Auth::login($user);
-    return redirect('/dashboard');
-});
+// Registro público y OAuth de Google deshabilitados por seguridad (no se utilizan en producción).
+// Route::get('registration', [App\Http\Controllers\CustomAuthController::class, 'registration'])->name('register-user');
+// Route::post('custom-registration', [App\Http\Controllers\CustomAuthController::class, 'customRegistration'])->name('register.custom');
+// Route::get('/auth/google', function () {
+//     return Socialite::driver('google')->redirect();
+// })->name('google.redirect');
+// Route::get('/auth/google/callback', function () {
+//     ...
+// });
 //
 // Auth::routes(); // Desactivado para evitar duplicar login/logout con CustomAuthController. Revisa si usas reset password.
 

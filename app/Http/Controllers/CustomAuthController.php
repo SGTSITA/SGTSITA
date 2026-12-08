@@ -90,21 +90,12 @@ class CustomAuthController extends Controller
 
     public function registration()
     {
-        return view('auth.registration');
+        abort(404);
     }
 
     public function customRegistration(Request $request)
     {
-        $request->validate([
-            'name' => 'required',
-            'email' => 'required|email|unique:users',
-            'password' => 'required|min:6',
-        ]);
-
-        $data = $request->all();
-        $this->create($data);
-
-        return redirect('dashboard')->withSuccess('You have signed-in');
+        abort(404);
     }
 
     public function create(array $data)

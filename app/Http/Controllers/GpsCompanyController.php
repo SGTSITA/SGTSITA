@@ -25,6 +25,25 @@ use Illuminate\Support\Facades\Log;
 
 class GpsCompanyController extends Controller
 {
+    public function __construct()
+    {
+        $this->middleware(function ($request, $next) {
+            $user = auth()->user();
+            if (
+                !$user
+                || (
+                    (int) $user->es_admin !== 1
+                    && !$user->can('equipos-list')
+                    && !$user->can('mep-config-equipos-gps')
+                )
+            ) {
+                abort(403, 'No autorizado para gestionar proveedores GPS.');
+            }
+
+            return $next($request);
+        });
+    }
+
     public function index()
     {
         return view('gps.index');
