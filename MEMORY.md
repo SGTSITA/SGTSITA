@@ -2,6 +2,9 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Blindaje Admin en Respaldos y Configuración (`/configuracion/{id}`, `/backups-historiales`, `/descargar-db`):**
+  - En `DatabaseController::__construct()`: middleware estricto `(int) Auth::user()->es_admin === 1` (`abort(403)`) cubriendo las 6 rutas de respaldos (`/descargar-db`, `/backups-historiales`, descargar, eliminar, limpiar-ahora y respaldo completo código+docs+BD).
+  - En `resources/views/configuracion/index.blade.php`: los 3 botones de respaldo solo se renderizan si `es_admin === 1`; en `ConfiguracionController` (`index` y `update`) se valida pertenencia de la configuración a la empresa del usuario cuando no es admin (`abort(403)`).
 - **Auditoría (`/admin/auditoria` — `request_payload` en `null` y blindaje `exportPdf`):**
   - En `AuditObserver::log()`: se dejó `'request_payload' => null` (sin leer ni cifrar `request()->all()`) para reducir tamaño de `activity_log` y respaldos diarios; en `resources/views/auditoria/index.blade.php` los botones "Ver request" y "PDF con payload" solo se muestran si el registro histórico tiene payload no vacío; en `AuditoriaController::exportPdf()` se agregó validación `es_admin` (`abort(403)`).
 - **Candado de Documentos al Convertir Local → Foráneo (`/viajes/mis-viajes-local`):**

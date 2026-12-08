@@ -4,11 +4,23 @@
 
 namespace App\Http\Controllers;
 
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Response;
 use ZipArchive;
 
 class DatabaseController extends Controller
 {
+    public function __construct()
+    {
+        $this->middleware(function ($request, $next) {
+            if (!Auth::check() || (int) Auth::user()->es_admin !== 1) {
+                abort(403, 'No autorizado, solo administradores');
+            }
+
+            return $next($request);
+        });
+    }
+
     public function descargarBaseDeDatos()
     {
         $databaseName = env('DB_DATABASE');
