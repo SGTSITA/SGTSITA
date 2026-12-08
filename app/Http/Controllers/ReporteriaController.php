@@ -225,9 +225,10 @@ class ReporteriaController extends Controller
         $fechaEnvio = $fecha;
         $fechaCarbon = Carbon::parse($fecha);
         $modo = $request->input('modo');
-        $separarUnidades = $request->has('separar_unidades')
-            ? $request->boolean('separar_unidades')
-            : (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+        $empresaEsGlobal = (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+        $separarUnidades = $empresaEsGlobal
+            ? ($request->has('separar_unidades') ? $request->boolean('separar_unidades') : true)
+            : false;
         $adjuntar = filter_var($request->input('adjuntar_docs'), FILTER_VALIDATE_BOOLEAN);
         $documentos = $request->input('documentos', []);
         $tipoReporte = $request->input('tipo_reporte', 'predeterminado');
@@ -389,7 +390,7 @@ class ReporteriaController extends Controller
                         $excelName = "cxc_{$nombreGrupo}.xlsx";
                         // dd($items, $fechaCarbon, $bancos_oficiales, $bancos_no_oficiales, $items->first(), $user);
                         Excel::store(
-                            new CxcExport($items, $fechaCarbon, $bancos_oficiales, $bancos_no_oficiales, $items->first(), $user),
+                            new CxcExport($items, $fechaCarbon, $bancos_oficiales, $bancos_no_oficiales, $items->first(), $user, $separarUnidades),
                             $excelName,
                             'public'
                         );
@@ -408,7 +409,8 @@ class ReporteriaController extends Controller
                             'bancos_no_oficiales' => $bancos_no_oficiales,
                             'cotizacion' => $items->first(),
                             'user' => $user,
-                            'cuentaGlobal' => $cuentaGlobal
+                            'cuentaGlobal' => $cuentaGlobal,
+                            'separarUnidades' => $separarUnidades
                         ])->setPaper([0, 0, 595, 1200], 'landscape');
 
                         $pdf->save($pdfPath);
@@ -524,7 +526,7 @@ class ReporteriaController extends Controller
                             $excelName = "cxc_{$nombreGrupo}.xlsx";
 
                             Excel::store(
-                                new CxcExport($items, $fechaCarbon, $bancos_oficiales, $bancos_no_oficiales, $items->first(), $user),
+                                new CxcExport($items, $fechaCarbon, $bancos_oficiales, $bancos_no_oficiales, $items->first(), $user, $separarUnidades),
                                 $excelName,
                                 'public'
                             );
@@ -550,8 +552,9 @@ class ReporteriaController extends Controller
                                 'bancos_no_oficiales' => $bancos_no_oficiales,
                                 'cotizacion' => $items->first(),
                                 'user' => $user,
-                                'cuentaGlobal' => $cuentaGlobal
-                            ]);
+                                'cuentaGlobal' => $cuentaGlobal,
+                                'separarUnidades' => $separarUnidades
+                            ])->setPaper([0, 0, 595, 1200], 'landscape');
 
                             $pdf->save($pdfPath);
 
@@ -1387,9 +1390,10 @@ class ReporteriaController extends Controller
         $cotizacion = $cotizaciones->first();
         $user = User::find(auth()->id());
 
-        $separarUnidades = $request->has('separar_unidades')
-            ? $request->boolean('separar_unidades')
-            : (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+        $empresaEsGlobal = (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+        $separarUnidades = $empresaEsGlobal
+            ? ($request->has('separar_unidades') ? $request->boolean('separar_unidades') : true)
+            : false;
 
         if ($fileType === "xlsx") {
             Excel::store(
@@ -1564,9 +1568,10 @@ class ReporteriaController extends Controller
 
         $totalRows = max(0, (int) $request->input('totalRows', count($info)));
         $selectedRows = $cotizaciones->count();
-        $separarUnidades = $request->has('separar_unidades')
-            ? $request->boolean('separar_unidades')
-            : (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+        $empresaEsGlobal = (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+        $separarUnidades = $empresaEsGlobal
+            ? ($request->has('separar_unidades') ? $request->boolean('separar_unidades') : true)
+            : false;
 
         if ($fileType == "xlsx") {
             return Excel::download(
@@ -2126,9 +2131,10 @@ class ReporteriaController extends Controller
 
 
         $user = auth()->user();
-        $separarUnidades = $request->has('separar_unidades')
-            ? $request->boolean('separar_unidades')
-            : (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+        $empresaEsGlobal = (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+        $separarUnidades = $empresaEsGlobal
+            ? ($request->has('separar_unidades') ? $request->boolean('separar_unidades') : true)
+            : false;
 
         if ($request->fileType === 'xlsx') {
             return Excel::download(
@@ -2189,9 +2195,10 @@ class ReporteriaController extends Controller
             return redirect()->back()->with('error', 'No se seleccionaron cotizaciones.');
         }
 
-        $separarUnidades = $request->has('separar_unidades')
-            ? $request->boolean('separar_unidades')
-            : (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+        $empresaEsGlobal = (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+        $separarUnidades = $empresaEsGlobal
+            ? ($request->has('separar_unidades') ? $request->boolean('separar_unidades') : true)
+            : false;
 
         return $this->reporteriaService->exportLiquidadosCxc($cotizacionIds, $request->input('fileType', 'pdf'), $separarUnidades);
     }
@@ -2237,7 +2244,8 @@ class ReporteriaController extends Controller
             return redirect()->back()->with('error', 'No se seleccionaron cotizaciones.');
         }
 
-        $separarUnidades = $request->boolean('separar_unidades', false);
+        $empresaEsGlobal = (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+        $separarUnidades = $empresaEsGlobal && $request->boolean('separar_unidades', false);
 
         return $this->reporteriaService->exportLiquidadosCxp($cotizacionIds, $request->input('fileType', 'pdf'), $separarUnidades);
     }
@@ -2382,9 +2390,10 @@ class ReporteriaController extends Controller
             $ids = $request->input('selected_ids', []);
             $status = $request->input('status', 'por_pagar');
             $fileType = $request->input('fileType');
-            $separarUnidades = $request->has('separar_unidades')
-            ? $request->boolean('separar_unidades')
-            : (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+            $empresaEsGlobal = (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+        $separarUnidades = $empresaEsGlobal
+            ? ($request->has('separar_unidades') ? $request->boolean('separar_unidades') : true)
+            : false;
 
             $export = new \App\Exports\GastosPorPagarExport($ids, $status, $separarUnidades);
 

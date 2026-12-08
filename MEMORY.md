@@ -2,6 +2,9 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Separación por Estado de Cuenta en Vista Previa, PDF y Excel de CXC (`/reporteria/cotizaciones/cxc`):**
+  - En `resources/views/reporteria/cxc/pdf.blade.php`: se agrupan las cotizaciones por `estadoCuenta->numero` (antes de la separación por unidades), renderizando cada Estado de Cuenta en su propia página (`page-break-before: always`) con su encabezado de folio real, tabla/subtotales propios y su propio desglose bancario (`cuentas_bancarias`).
+  - En `app/Exports/CxcExport.php` + nuevo `app/Exports/CxcSheetExport.php`: convertido a `WithMultipleSheets` para generar una pestaña/hoja independiente por cada Estado de Cuenta seleccionado, conservando estilos y el switch `separar_unidades` (también propagado en la rama ZIP de `ReporteriaController::export`). Blindado en 3 capas (`cxc/index.blade.php` fallback `: 0`, `ReporteriaController.php` en los 6 reportes y `cxc/pdf.blade.php`) para que empresas NO globales (`requiere_unidad_gasto = 0`) nunca separen reportes por unidades. Validado con `tests/Unit/CxcEstadoCuentaSeparacionTest.php` (`OK: 3 tests, 17 assertions`).
 - **Filtro `tipo_contrato = 'Subcontratado'` en Tab Proveedor de `/cotizaciones/costos-multiple`:**
   - En `CotizacionesService::obtenerViajesParaCapturaCostos()`: agregado `tipo_contrato` al eager-loading de `DocCotizacion.Asignaciones` y restringida la pestaña **Proveedor** (`$rowsProveedor`) exclusivamente a viajes cuya asignación tenga `tipo_contrato = 'Subcontratado'` (aplica para SITA y todas las empresas; los viajes `Propio` o sin asignación solo se muestran en el tab **Cotización**). Validado con `tests/Unit/CostosMultipleProveedorFiltroTest.php` (`OK: 1 test, 4 assertions`).
 - **Visibilidad Local → Foráneo en Seguimiento (`En Espera`) según tipo de cliente (`mec-elegir-proveedor`):**
