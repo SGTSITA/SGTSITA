@@ -2,6 +2,8 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Auditoría (`/admin/auditoria` — `request_payload` en `null` y blindaje `exportPdf`):**
+  - En `AuditObserver::log()`: se dejó `'request_payload' => null` (sin leer ni cifrar `request()->all()`) para reducir tamaño de `activity_log` y respaldos diarios; en `resources/views/auditoria/index.blade.php` los botones "Ver request" y "PDF con payload" solo se muestran si el registro histórico tiene payload no vacío; en `AuditoriaController::exportPdf()` se agregó validación `es_admin` (`abort(403)`).
 - **Candado de Documentos al Convertir Local → Foráneo (`/viajes/mis-viajes-local`):**
   - En `CotizacionesService::convertirLocalForaneo()` y `public/js/sgt/cotizaciones/cotizacion-documentacion-local.js`: se impide convertir a foráneo cualquier contenedor (incluyendo secundario en viajes Full) que no cuente con `DODA` y `Boleta de Liberación`, evitando que caigan a `Documentos Faltantes` en `/viajes/documents` e invisibles en `/viajes/mis-viajes`; los convertidos pasan directo a `estatus = 'Pendiente'`. Corregido también `for="validar_foraneos"` y lectura `.checked ? 1 : 0` del switch `Ocultar Foráneos`.
 - **Búsqueda Múltiple de Contenedores y Campo Modificado en Auditoría (`/admin/auditoria`) + Comando `auditoria:tipo-viaje`:**

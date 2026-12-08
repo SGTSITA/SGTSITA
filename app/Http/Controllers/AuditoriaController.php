@@ -102,6 +102,10 @@ class AuditoriaController extends Controller
 
     public function exportPdf(Request $request, $id)
     {
+        if (!Auth::user()->es_admin) {
+            abort(403, 'No autorizado, solo administradores');
+        }
+
         $log = ActivityLog::with(['user', 'empresa'])->findOrFail($id);
 
         $old = AuditoriaCifrado::safeDecrypt($log->old_values) ?? [];

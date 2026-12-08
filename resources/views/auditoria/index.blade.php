@@ -436,7 +436,11 @@
             html += '</tbody></table></div>';
 
 
-            if (data.request_payload) {
+            const tienePayload = data.request_payload &&
+                typeof data.request_payload === 'object' &&
+                Object.keys(data.request_payload).length > 0;
+
+            if (tienePayload) {
                 html += `
             <hr>
             <button class="btn btn-sm btn-outline-secondary mb-2" onclick="togglePayload()">
@@ -453,13 +457,15 @@ ${JSON.stringify(data.request_payload, null, 2)}
 <a href="/admin/auditoria/${data.id}/pdf" target="_blank"
    class="btn btn-danger btn-sm">
    Descargar PDF
-</a>
+</a>`;
 
+            if (tienePayload) {
+                html += `
 <a href="/admin/auditoria/${data.id}/pdf?payload=1" target="_blank"
    class="btn btn-secondary btn-sm">
    PDF con payload
-</a>
-`;
+</a>`;
+            }
 
             document.getElementById('auditoriaDetalle').innerHTML = html;
         }
