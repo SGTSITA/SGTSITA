@@ -120,111 +120,107 @@
 
 <body>
     @php
-        $totalOficialSum = 0;
-        $totalnoofi = 0;
-        $importeVtaSum = 0;
-        $total_no_ofi = 0;
+        $gruposEstadoCuenta = $cotizaciones->groupBy(function ($c) {
+            $num = trim((string) (optional($c->estadoCuenta)->numero ?? ''));
+            return $num !== '' ? $num : 'S/N';
+        });
+
+        if ($gruposEstadoCuenta->isEmpty()) {
+            $gruposEstadoCuenta = collect([
+                (optional($cotizacion?->estadoCuenta)->numero ?? 'S/N') => collect(),
+            ]);
+        }
+
+        $empresaActualModel = $user?->Empresa ?? ($cotizacion?->Empresa ?? null);
+        $empresaConfigGlobal = (bool) (optional($empresaActualModel)->requiere_unidad_gasto ?? false);
+        $esEmpresaGlobal = $empresaConfigGlobal
+            && (isset($separarUnidades) ? (bool) $separarUnidades : true);
     @endphp
 
-    @if (!isset($isExcel))
-        <div class="container" style="padding: 0;">
-            <h4 class="margin_cero" style="margin: 2px">
-                Empresa: {{ optional($user?->Empresa)->nombre ?? optional($cotizacion?->Empresa)->nombre ?? 'SGT' }}
-            </h4>
+    @foreach ($gruposEstadoCuenta as $numeroEstadoCuenta => $itemsEstadoCuenta)
+        @php
+            $cotizacionGrupo = $itemsEstadoCuenta->first() ?? $cotizacion;
+            $totalOficialSum = 0;
+            $totalnoofi = 0;
+            $importeVtaSum = 0;
+            $total_no_ofi = 0;
+        @endphp
 
-            <div style="display: flex; align-items: center; position: relative;">
-                <h4 class="margin_cero" style="margin: 2px;">
-                    Estado de cuenta
+        @if (!isset($isExcel) && !$loop->first)
+            <div style="page-break-before: always;"></div>
+        @endif
+
+        @if (!isset($isExcel))
+            <div class="container" style="padding: 0;">
+                <h4 class="margin_cero" style="margin: 2px">
+                    Empresa: {{ optional($user?->Empresa)->nombre ?? optional($cotizacionGrupo?->Empresa)->nombre ?? 'SGT' }}
                 </h4>
 
-                <!-- TÍTULO CENTRADO -->
-                <h2
-                    style="
-            position: absolute;
-            left: 50%;
-            top:-5px;
-            transform: translateX(-50%);
-            margin: 0;
-            font-weight: bold;
-        ">
-                    {{ optional($cotizacion?->estadoCuenta)->numero ?? 'S/N' }}
-                </h2>
+                <div style="display: flex; align-items: center; position: relative;">
+                    <h4 class="margin_cero" style="margin: 2px;">
+                        Estado de cuenta
+                    </h4>
 
-                <div class="container" style="position: relative">
-                    <h5 style="position: absolute; left: 80%; top: -5%; font-size: 10px; margin-top: 5px">
-                        Cuentas por Cobrar : {{ date('d-m-Y') }}
-                    </h5>
-                    <br />
+                    <!-- TÍTULO CENTRADO -->
+                    <h2
+                        style="
+                position: absolute;
+                left: 50%;
+                top:-5px;
+                transform: translateX(-50%);
+                margin: 0;
+                font-weight: bold;
+            ">
+                        {{ $numeroEstadoCuenta }}
+                    </h2>
+
+                    <div class="container" style="position: relative">
+                        <h5 style="position: absolute; left: 80%; top: -5%; font-size: 10px; margin-top: 5px">
+                            Cuentas por Cobrar : {{ date('d-m-Y') }}
+                        </h5>
+                        <br />
+                    </div>
                 </div>
+
+                <h4 class="margin_cero" style="margin: 2px">
+                    Cliente: {{ optional($cotizacionGrupo?->Cliente)->nombre ?? 'S/N' }}
+                </h4>
+                <br />
             </div>
+        @endif
+        @if (isset($isExcel))
+            <table width="100%" style="border-collapse:collapse;">
+                <tr>
+                    <td colspan="4">
 
-            <h4 class="margin_cero" style="margin: 2px">
-                Cliente: {{ optional($cotizacion?->Cliente)->nombre ?? 'S/N' }}
-            </h4>
-            <br />
-        </div>
-    @endif
-    @if (isset($isExcel))
-        <table width="100%" style="border-collapse:collapse;">
-            <tr>
-                <td colspan="4">
+                        <b>Empresa:</b> {{ optional($user?->Empresa)->nombre ?? optional($cotizacionGrupo?->Empresa)->nombre ?? 'SGT' }}
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="7">
 
-                    <b>Empresa:</b> {{ optional($user?->Empresa)->nombre ?? optional($cotizacion?->Empresa)->nombre ?? 'SGT' }}
-                </td>
-            </tr>
-            <tr>
-                <td colspan="7">
+                        <b> Estado de cuenta</b>
 
-                    <b> Estado de cuenta</b>
+                    </td>
 
-                </td>
+                    <td colspan="6" align="center" style="font-size:18pt; font-weight:bold;">
+                        <b> {{ $numeroEstadoCuenta }} </b>
+                    </td>
 
-                <td colspan="6" align="center" style="font-size:18pt; font-weight:bold;">
-                    <b> {{ optional($cotizacion?->estadoCuenta)->numero ?? 'S/N' }} </b>
-                </td>
+                    <td colspan="7" align="right">
+                        <b> Cuentas por Cobrar : {{ date('d-m-Y') }} </b>
+                    </td>
 
-                <td colspan="7" align="right">
-                    <b> Cuentas por Cobrar : {{ date('d-m-Y') }} </b>
-                </td>
+                </tr>
+                <tr>
+                    <td colspan="20">
+                        <b> Cliente: {{ optional($cotizacionGrupo?->Cliente)->nombre ?? 'S/N' }} </b>
+                    </td>
+                </tr>
+            </table>
+        @endif
 
-            </tr>
-            <tr>
-                <td colspan="20">
-                    <b> Cliente: {{ optional($cotizacion?->Cliente)->nombre ?? 'S/N' }} </b>
-                </td>
-            </tr>
-            {{-- <tr>
-                <td colspan="4">
-                    <b>Empresa:</b> {{ optional($user?->Empresa)->nombre ?? optional($cotizacion?->Empresa)->nombre ?? 'SGT' }}<br>
-                    Estado de cuenta<br>
-                    <b>Proveedor:</b> {{ $cotizacion->Proveedor->nombre }}
-                </td>
-                <td colspan="4" align="center">
-                    {{ optional(optional(optional($cotizacion?->Contenedor)?->Cotizacion)?->estadoCuenta)->numero ?? 'S/N' }}
-                </td>
-                <td colspan="4" align="right">
-                    {{ date('d-m-Y') }}
-                </td>
-            </tr> --}}
-        </table>
-    @endif
-
-
-    {{-- <div class="container" style="position: relative">
-        <h5 style="position: absolute; left: 80%; top: -10%; font-size: 10px; margin-top: 5px">
-            Cuentas por Cobrar : {{ date('d-m-Y') }}
-        </h5>
-        <br />
-    </div> --}}
-
-    @php
-        $empresaActualModel = $user?->Empresa ?? ($cotizacion?->Empresa ?? null);
-        $esEmpresaGlobal = isset($separarUnidades)
-            ? (bool) $separarUnidades
-            : (bool) (optional($empresaActualModel)->requiere_unidad_gasto ?? false);
-    @endphp
-
-    @if (!$esEmpresaGlobal)
+        @if (!$esEmpresaGlobal)
     {{-- MODO TRADICIONAL (Configuración Global = 0): Diseño original 100% intacto --}}
     <table class="table text-white tabla-completa"
         style="
@@ -262,7 +258,7 @@
             </tr>
         </thead>
         <tbody style="text-align: center; font-size: 8px">
-            @foreach ($cotizaciones as $cotizacion)
+            @foreach ($itemsEstadoCuenta as $cotizacion)
                 @php
                     $base_factura = floatval($cotizacion->base_factura ?? 0);
                     $iva = floatval($cotizacion->iva ?? 0);
@@ -374,7 +370,7 @@
     @else
     {{-- MODO EMPRESA GLOBAL (Configuración Global = 1): Separación y agrupación por Unidad Tractocamión --}}
     @php
-        $cotizacionesPorUnidad = $cotizaciones->groupBy(function($c) {
+        $cotizacionesPorUnidad = $itemsEstadoCuenta->groupBy(function($c) {
             $camion = optional(optional(optional($c->DocCotizacion)->Asignaciones)->Camion);
             if ($camion && ($camion->id_equipo || $camion->placas)) {
                 return $camion->texto_select;
@@ -571,7 +567,12 @@
     </table>
     @endif
 
-    @include('reporteria.cxc.partials.cuentas_bancarias')
+    @include('reporteria.cxc.partials.cuentas_bancarias', [
+        'cotizaciones' => $itemsEstadoCuenta,
+        'cotizacion' => $cotizacionGrupo,
+        'esEmpresaGlobal' => $esEmpresaGlobal,
+    ])
+    @endforeach
 </body>
 
 </html>
