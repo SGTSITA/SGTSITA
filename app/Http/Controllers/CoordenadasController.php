@@ -620,6 +620,15 @@ class CoordenadasController extends Controller
     }
     public function getSubclientes($clienteId)
     {
+        if (!auth()->check()) {
+            abort(401, 'No autenticado');
+        }
+
+        $user = auth()->user();
+        if ((int) $user->id_cliente > 0 && (int) $user->es_admin !== 1 && (int) $clienteId !== (int) $user->id_cliente) {
+            abort(403, 'No autorizado para consultar subclientes de otro cliente.');
+        }
+
         $subclientes = Subclientes::where('id_cliente', $clienteId)
                         ->orderBy('created_at', 'desc')
                         ->get(['id', 'nombre']); // Trae solo lo necesario

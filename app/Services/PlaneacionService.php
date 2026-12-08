@@ -1646,6 +1646,15 @@ class PlaneacionService
         $docCotizacion = DocumCotizacion::where('id', '=', $idContenedor)->first();
         $cotizacion = $docCotizacion ? Cotizaciones::where('id', '=', $docCotizacion->id_cotizacion)->first() : null;
 
+        if (
+            auth()->check()
+            && (int) auth()->user()->id_cliente > 0
+            && (int) auth()->user()->es_admin !== 1
+            && (!$cotizacion || (int) $cotizacion->id_cliente !== (int) auth()->user()->id_cliente)
+        ) {
+            abort(403, 'No autorizado para consultar información de este viaje.');
+        }
+
         $documentos = Cotizaciones::query()
             ->where('docum_cotizacion.id', $idContenedor)
             ->join('docum_cotizacion', 'cotizaciones.id', '=', 'docum_cotizacion.id_cotizacion')

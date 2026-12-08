@@ -39,6 +39,13 @@ class ExternosController extends Controller
     {
         $this->cotizacionesService = $cotizacionesService;
     }
+
+    private function esClienteExterno(): bool
+    {
+        return auth()->check()
+            && (int) auth()->user()->id_cliente > 0
+            && (int) auth()->user()->es_admin !== 1;
+    }
     public function initBoard(Request $request)
     {
         $planeaciones = Asignaciones::join('docum_cotizacion', 'asignaciones.id_contenedor', '=', 'docum_cotizacion.id')
@@ -127,10 +134,17 @@ class ExternosController extends Controller
         $empresas = Empresas::whereIn('id', $clienteEmpresa)->get();
 
         $cotizacion = Cotizaciones::with(['cliente', 'DocCotizacion'])
+        ->when($this->esClienteExterno(), function ($query) {
+            $query->where('id_cliente', auth()->user()->id_cliente);
+        })
         ->whereHas('DocCotizacion', function ($query) use ($request) {
             $query->where('num_contenedor', $request->numContenedor);
         })
         ->first();
+
+        if ($this->esClienteExterno() && !$cotizacion) {
+            abort(403, 'No autorizado para editar este contenedor.');
+        }
         // dd($request->numContenedor);
         // dd($cotizacion);
 
@@ -210,7 +224,17 @@ class ExternosController extends Controller
 
     public function ZipDownload($zipFile)
     {
-        return response()->download($zipFile)->deleteFileAfterSend(true);
+        $safeName = basename((string) $zipFile);
+        if (!preg_match('/^carta-porte-[a-zA-Z0-9._-]+\.zip$/', $safeName)) {
+            abort(403, 'Archivo de descarga no permitido.');
+        }
+
+        $fullPath = public_path($safeName);
+        if (!File::exists($fullPath)) {
+            abort(404, 'El archivo solicitado no existe.');
+        }
+
+        return response()->download($fullPath)->deleteFileAfterSend(true);
     }
 
     public function CfdiToZip(Request $request)
@@ -226,9 +250,15 @@ class ExternosController extends Controller
 
                 foreach ($request->contenedores as $c) {
                     $cotizacionQuery = Cotizaciones::join('docum_cotizacion as d', 'cotizaciones.id', '=', 'd.id_cotizacion')
+                    ->when($this->esClienteExterno(), function ($q) {
+                        $q->where('cotizaciones.id_cliente', auth()->user()->id_cliente);
+                    })
                     ->where('d.num_contenedor', $c['NumContenedor']);
 
                     $cotizacion = $cotizacionQuery->first();
+                    if (!$cotizacion) {
+                        continue;
+                    }
                     $pdf = $cotizacion->carta_porte;
                     $xml = $cotizacion->carta_porte_xml;
 
@@ -323,8 +353,16 @@ class ExternosController extends Controller
     {
         // $documCotizacion = DocumCotizacion::where('num_contenedor',$request->numContenedor)->first();
         $cotizacion = Cotizaciones::join('docum_cotizacion as d', 'cotizaciones.id', '=', 'd.id_cotizacion')
+        ->when($this->esClienteExterno(), function ($q) {
+            $q->where('cotizaciones.id_cliente', auth()->user()->id_cliente);
+        })
         ->where('d.num_contenedor', $request->numContenedor)
+        ->select('cotizaciones.*')
         ->first();
+
+        if (!$cotizacion) {
+            abort(403, 'No autorizado para cancelar este viaje.');
+        }
 
         if ($cotizacion->estatus == 'Cancelada') {
             return response()->json(["Titulo" => "Previamente Cancelado","Mensaje" => "El contenedor $request->numContenedor fue cancelado previamente","TMensaje" => "info"]);
@@ -522,6 +560,17 @@ class ExternosController extends Controller
                 $documentos = DocumCotizacion::with('Cotizacion')
                     ->where('num_contenedor', $contLimpio)
                     ->first();
+            }
+
+            if (
+                $this->esClienteExterno()
+                && (
+                    !$documentos
+                    || !$documentos->Cotizacion
+                    || (int) $documentos->Cotizacion->id_cliente !== (int) auth()->user()->id_cliente
+                )
+            ) {
+                continue;
             }
 
             if (!$documentos) {
@@ -1007,6 +1056,14 @@ class ExternosController extends Controller
 
             $cotizacion = Cotizaciones::where('id', $request->idCotizacion)->first();
 
+            if (
+                !$cotizacion
+                || ($this->esClienteExterno() && (int) $cotizacion->id_cliente !== (int) auth()->user()->id_cliente)
+            ) {
+                DB::rollBack();
+                abort(403, 'No autorizado para modificar el estatus de esta maniobra.');
+            }
+
             $cotizacion->estatus_maniobra_id = $request->estatus_id;
             $cotizacion->save();
 
@@ -1030,6 +1087,15 @@ class ExternosController extends Controller
 
     public function historialEstatus($idCotizacion)
     {
+        if ($this->esClienteExterno()) {
+            $pertenece = Cotizaciones::where('id', (int) $idCotizacion)
+                ->where('id_cliente', auth()->user()->id_cliente)
+                ->exists();
+            if (!$pertenece) {
+                abort(403, 'No autorizado para consultar el historial de esta maniobra.');
+            }
+        }
+
         return response()->json($this->cotizacionesService->getHistorialEstatusManiobra((int) $idCotizacion));
     }
 
