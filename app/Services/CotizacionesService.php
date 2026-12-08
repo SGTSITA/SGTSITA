@@ -130,6 +130,19 @@ class CotizacionesService
             $cotizacionesQuery->whereIn('tipo_viaje_seleccion', ['foraneo', 'local_to_foraneo']);
         }
 
+        // 4b. En modo empresa interna, ocultar viajes local_to_foraneo que aún no tienen transportista foráneo asignado
+        // (clientes autónomos con permiso mec-elegir-proveedor que aún no asignan empresa/transportista foráneo)
+        if (is_null($idCliente)) {
+            $cotizacionesQuery->where(function ($q) {
+                $q->where('tipo_viaje_seleccion', '!=', 'local_to_foraneo')
+                  ->orWhereNull('tipo_viaje_seleccion')
+                  ->orWhere(function ($q2) {
+                      $q2->whereNotNull('id_proveedor')
+                         ->where('id_proveedor', '>', 0);
+                  });
+            });
+        }
+
         // 5. Excluir siempre contenedores secundarios directos
         $cotizacionesQuery->where(function ($q) {
             $q->where('jerarquia', '!=', 'Secundario')
@@ -1048,7 +1061,9 @@ class CotizacionesService
             ];
         }
 
-        DB::transaction(function () use ($ids) {
+        $esClienteAutonomo = $user && method_exists($user, 'can') && $user->can('mec-elegir-proveedor');
+
+        DB::transaction(function () use ($ids, $esClienteAutonomo) {
             foreach ($ids as $id) {
                 $cotizacion = Cotizaciones::find($id);
                 if ($cotizacion) {
@@ -1056,7 +1071,21 @@ class CotizacionesService
                     $cotizacion->en_patio = 0;
                     $cotizacion->estatus = "Pendiente";
                     $cotizacion->fecha_entrega = Carbon::now();
+
+                    // Cliente autónomo: queda "Por Asignar" en Mis Viajes y oculto en Seguimiento → En Espera
+                    // hasta que el cliente elija expresamente su empresa y transportista foráneo.
+                    // Las columnas locales (empresa_local, transportista_local) se conservan intactas.
+                    if ($esClienteAutonomo) {
+                        $cotizacion->id_proveedor = null;
+                    }
+
                     $cotizacion->save();
+
+                    if ($esClienteAutonomo && !empty($cotizacion->referencia_full)) {
+                        Cotizaciones::where('referencia_full', $cotizacion->referencia_full)
+                            ->where('jerarquia', 'Secundario')
+                            ->update(['id_proveedor' => null]);
+                    }
                 }
             }
         });
@@ -2225,7 +2254,7 @@ class CotizacionesService
             'Empresa:id,nombre',
             'Proveedor:id,nombre,tipo_viaje',
             'DocCotizacion:id,id_cotizacion,num_contenedor',
-            'DocCotizacion.Asignaciones:id,id_contenedor,id_proveedor,id_camion,id_operador,precio,burreo,maniobra,estadia,sobrepeso_proveedor,total_tonelada,base1_proveedor,base2_proveedor,otro,iva,retencion,total_proveedor',
+            'DocCotizacion.Asignaciones:id,id_contenedor,id_proveedor,id_camion,id_operador,tipo_contrato,precio,burreo,maniobra,estadia,sobrepeso_proveedor,total_tonelada,base1_proveedor,base2_proveedor,otro,iva,retencion,total_proveedor',
             'DocCotizacion.Asignaciones.Camion:id,id_equipo,marca,placas',
             'DocCotizacion.Asignaciones.Operador:id,nombre',
             'DocCotizacion.Asignaciones.Proveedor:id,nombre,tipo_viaje',
@@ -2359,10 +2388,12 @@ class CotizacionesService
             // --- Costos Proveedor (directo en asignaciones) ---
             $proveedorObj = $asignacion?->Proveedor ?? $cot->Proveedor;
             $tipoViajeProv = strtolower(trim((string) ($proveedorObj?->tipo_viaje ?? '')));
+            $tipoContratoAsig = strtolower(trim((string) ($asignacion?->tipo_contrato ?? '')));
 
             // Regla de Negocio: En la pestaña Proveedor solo deben mostrarse viajes/contenedores
-            // asignados a un proveedor de tipo foráneo o local_foráneo (ambos).
-            $esProveedorValido = $proveedorObj && in_array($tipoViajeProv, ['foraneo', 'local_foraneo']);
+            // cuya asignación tenga tipo_contrato = 'Subcontratado' y proveedor foráneo o local_foráneo.
+            $esSubcontratado = $asignacion && $tipoContratoAsig === 'subcontratado';
+            $esProveedorValido = $esSubcontratado && $proveedorObj && in_array($tipoViajeProv, ['foraneo', 'local_foraneo']);
 
             if ($esProveedorValido) {
                 $proveedorNombre = $proveedorObj->nombre ?? 'Sin proveedor';
