@@ -35,17 +35,9 @@ async function initBoard(fromDate, toDate) {
             }
         },
         success: (resp) => {
-            dp.resources = resp.boardCentros;
-
-            //Horizonte
-            /*dp.separators = [
-                 {color: "red", location: info.Horizonte}
-             ];*/
-            //Mostrar los eventos planificados previamente
-
+            dp.events.list = [];
             allEvents = resp.extractor;
-            //TarifasHilos = resp.TarifasHilo;
-            //festivos = resp.festivos;
+            const countsByResource = {};
             let scrollToDate = null;
             if (resp.scrollDate) {
                 scrollToDate = new DayPilot.Date(resp.scrollDate);
@@ -54,6 +46,10 @@ async function initBoard(fromDate, toDate) {
                 resp.extractor.forEach((i) => {
                     let x = Math.floor(Math.random() * 8) + 1;
                     if (i.fecha_inicio !== null) {
+                        const resourceId = parseInt(i.id_cliente, 10);
+                        countsByResource[resourceId] =
+                            (countsByResource[resourceId] || 0) + 1;
+
                         scrollToDate =
                             scrollToDate ?? new DayPilot.Date(i.fecha_inicio);
                         // let fecha_finalmuestra = new DayPilot.Date(i.fecha_fin).addDays(1);
@@ -61,7 +57,7 @@ async function initBoard(fromDate, toDate) {
                             start: new DayPilot.Date(i.fecha_inicio),
                             end: new DayPilot.Date(i.fecha_fin),
                             id: i.id_contenedor,
-                            resource: parseInt(i.id_cliente), //(i.id_cliente != null) ? parseInt(i.id_proveedor.toString()+"7000") : parseInt(i.id_camion.toString()+"5000"), //<=======Este es el ID del recurso (maquina) donde se ha de colocar el servicio de viaje
+                            resource: resourceId,
                             text: i.num_contenedor,
                             bubbleHtml: i.num_contenedor,
                             barColor: barColor(x),
@@ -76,6 +72,30 @@ async function initBoard(fromDate, toDate) {
                     // const threads = array1.findIndex(element => element > 10);
                 });
             }
+
+            const enrichResource = (nodo) => {
+                if (Array.isArray(nodo.children)) {
+                    const children = nodo.children.map(enrichResource);
+                    const totalChildren = children.reduce(
+                        (acc, child) => acc + Number(child.containerCount || 0),
+                        0,
+                    );
+                    return Object.assign({}, nodo, {
+                        children: children,
+                        containerCount: totalChildren,
+                        isGroupNode: true,
+                    });
+                }
+
+                const resId = parseInt(nodo.id, 10);
+                const count = countsByResource[resId] || 0;
+                return Object.assign({}, nodo, {
+                    containerCount: count,
+                    isGroupNode: false,
+                });
+            };
+
+            dp.resources = (resp.boardCentros || []).map(enrichResource);
 
             dp.startDate = scrollToDate?.addDays
                 ? scrollToDate.addDays(-2)
@@ -117,6 +137,7 @@ var dp = new DayPilot.Scheduler("dp");
 dp.startDate = $("#daterange").attr("data-start");
 dp.days = 365;
 
+dp.rowHeaderWidth = 240;
 dp.cellWidth = 160;
 
 dp.rowMarginBottom = 10;
@@ -127,6 +148,36 @@ dp.timeHeaders = [
     { groupBy: "Month", format: "MMMM yyyy" },
     { groupBy: "Day", format: "d" },
 ];
+
+dp.onBeforeResHeaderRender = function (args) {
+    const resData =
+        args.resource && args.resource.data
+            ? args.resource.data
+            : args.resource || {};
+    const count = Number(resData.containerCount || 0);
+    const rawName = String(resData.name || "");
+    const safeName = rawName
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+    const badgeBg = count > 0 ? "#e2e8f0" : "#f1f5f9";
+    const badgeColor = count > 0 ? "#1e293b" : "#64748b";
+    const badgeBorder = count > 0 ? "#cbd5e1" : "#e2e8f0";
+    const isGroup = Boolean(resData.isGroupNode || Array.isArray(resData.children));
+    const badgeText = isGroup ? `${count} cont.` : `${count}`;
+    const labelTooltip = isGroup
+        ? `${rawName} — ${count} ${count === 1 ? "contenedor" : "contenedores"} en el calendario`
+        : `${rawName} — ${count} ${count === 1 ? "contenedor planeado" : "contenedores planeados"}`;
+
+    args.resource.html = `
+        <div title="${labelTooltip.replace(/"/g, "&quot;")}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;padding:0 6px;">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:${isGroup ? "600" : "500"};color:#334155;">${safeName}</span>
+            <span style="flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;min-width:22px;padding:0 6px;border-radius:999px;font-size:11px;font-weight:700;background:${badgeBg};color:${badgeColor};border:1px solid ${badgeBorder};">${badgeText}</span>
+        </div>
+    `;
+};
 
 dp.crosshairType = "Full";
 dp.allowEventOverlap = true;

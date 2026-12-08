@@ -2310,10 +2310,22 @@ $("#cotizacionCreate").on("submit", function (e) {
     formData["id_cliente"] = $("#id_cliente").val();
     formData["id_subcliente"] = selectSubClient.value;
 
-    //documentos
-    const boletaFile = document.getElementById("BoletaLib")?.files[0];
-    const dodaFile = document.getElementById("Doda")?.files[0];
-    const ccpFile = document.getElementById("CCP")?.files[0];
+    //documentos (compatible con jQuery FileUploader y native input.files)
+    const obtenerArchivoSeleccionado = (idInput) => {
+        const input = document.getElementById(idInput);
+        if (!input) return null;
+
+        const uploader = $.fileuploader?.getInstance(input);
+        const archivoElegido = uploader
+            ?.getChoosedFiles?.()
+            .find((item) => item.file instanceof File);
+
+        return archivoElegido?.file || input.files?.[0] || null;
+    };
+
+    const boletaFile = obtenerArchivoSeleccionado("BoletaLib");
+    const dodaFile = obtenerArchivoSeleccionado("Doda");
+    const ccpFile = obtenerArchivoSeleccionado("CCP");
 
     if (boletaFile) {
         formData["boleta_liberacion_file"] = boletaFile;
