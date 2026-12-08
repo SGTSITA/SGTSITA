@@ -430,20 +430,31 @@ class H0GlobalConsolidacionSeeder extends Seeder
 
         $existentesClaves = [];
         foreach ($existentes as $ex) {
-            $existentesClaves[$this->resolverClaveCuentaBancaria($ex)] = true;
+            $existentesClaves[$this->resolverClaveCuentaBancaria($ex)] = $ex;
         }
 
         $insertados = 0;
         foreach ($grupos as $clave => $banco) {
+            $esCata = ($clave === 'CATA_1238469344');
+            $nombreBanco = $esCata ? 'BANORTE' : trim((string) $banco->nombre_banco);
+            $catBancoDestinoId = $this->asegurarCatBancoEnEmpresa($banco->cat_banco_id, $nombreBanco, $h0GlobalId);
+
             if (isset($existentesClaves[$clave])) {
+                $existente = $existentesClaves[$clave];
+                if ($catBancoDestinoId && (int) ($existente->cat_banco_id ?? 0) !== $catBancoDestinoId) {
+                    DB::table('bancos')
+                        ->where('id', $existente->id)
+                        ->update([
+                            'cat_banco_id' => $catBancoDestinoId,
+                            'updated_at'   => now(),
+                        ]);
+                }
                 continue;
             }
 
-            $esCata = ($clave === 'CATA_1238469344');
-
             DB::table('bancos')->insert([
-                'cat_banco_id'        => $banco->cat_banco_id,
-                'nombre_banco'        => $esCata ? 'BANORTE' : trim((string) $banco->nombre_banco),
+                'cat_banco_id'        => $catBancoDestinoId,
+                'nombre_banco'        => $nombreBanco,
                 'nombre_beneficiario' => $esCata ? 'CATALINA CASTAÑEDA REYES' : trim((string) $banco->nombre_beneficiario),
                 'cuenta_bancaria'     => $esCata ? '1238469344' : trim((string) $banco->cuenta_bancaria),
                 'clabe'               => $esCata ? '072180012384693448' : trim((string) $banco->clabe),
@@ -460,14 +471,29 @@ class H0GlobalConsolidacionSeeder extends Seeder
                 'updated_at'          => now(),
             ]);
 
-            $existentesClaves[$clave] = true;
+            $existentesClaves[$clave] = (object) ['cat_banco_id' => $catBancoDestinoId];
             $insertados++;
         }
 
-        $totalDestino = DB::table('bancos')
+        // Asegurar que cualquier cuenta restante de la empresa destino también tenga su cat_banco propio
+        $cuentasDestino = DB::table('bancos')
             ->where('id_empresa', $h0GlobalId)
             ->whereNull('deleted_at')
-            ->count();
+            ->get();
+
+        foreach ($cuentasDestino as $cuentaDest) {
+            $catDestino = $this->asegurarCatBancoEnEmpresa($cuentaDest->cat_banco_id, (string) $cuentaDest->nombre_banco, $h0GlobalId);
+            if ($catDestino && (int) ($cuentaDest->cat_banco_id ?? 0) !== $catDestino) {
+                DB::table('bancos')
+                    ->where('id', $cuentaDest->id)
+                    ->update([
+                        'cat_banco_id' => $catDestino,
+                        'updated_at'   => now(),
+                    ]);
+            }
+        }
+
+        $totalDestino = $cuentasDestino->count();
 
         return [
             'origen'        => $bancosOrigen->count(),
@@ -475,6 +501,50 @@ class H0GlobalConsolidacionSeeder extends Seeder
             'insertados'    => $insertados,
             'total_destino' => $totalDestino,
         ];
+    }
+
+    /**
+     * Clona o reutiliza de forma idempotente el registro en cat_bancos para la empresa destino.
+     */
+    private function asegurarCatBancoEnEmpresa($catBancoOrigenId, string $nombreFallback, int $h0GlobalId): ?int
+    {
+        $origen = !empty($catBancoOrigenId)
+            ? DB::table('cat_bancos')->where('id', $catBancoOrigenId)->first()
+            : null;
+
+        if ($origen && (int) ($origen->id_empresa ?? 0) === $h0GlobalId) {
+            return (int) $origen->id;
+        }
+
+        $nombre = trim((string) ($origen->nombre ?? $nombreFallback));
+        if ($nombre === '') {
+            return $catBancoOrigenId ? (int) $catBancoOrigenId : null;
+        }
+
+        $existente = DB::table('cat_bancos')
+            ->where('id_empresa', $h0GlobalId)
+            ->whereRaw('UPPER(TRIM(nombre)) = ?', [mb_strtoupper($nombre)])
+            ->first();
+
+        if ($existente) {
+            return (int) $existente->id;
+        }
+
+        return (int) DB::table('cat_bancos')->insertGetId([
+            'nombre'           => $nombre,
+            'codigo'           => $origen->codigo ?? null,
+            'razon_social'     => $origen->razon_social ?? $nombre,
+            'logo'             => $origen->logo ?? null,
+            'color'            => $origen->color ?? '#1e293b',
+            'color_secundario' => $origen->color_secundario ?? '#334155',
+            'moneda'           => $origen->moneda ?? 'MXN',
+            'pais'             => $origen->pais ?? 'MX',
+            'activo'           => 1,
+            'orden'            => $origen->orden ?? 0,
+            'id_empresa'       => $h0GlobalId,
+            'created_at'       => now(),
+            'updated_at'       => now(),
+        ]);
     }
 
     private function resolverClaveCuentaBancaria(object $banco): string

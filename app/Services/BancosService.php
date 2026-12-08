@@ -93,16 +93,26 @@ class BancosService
         $conteoCargos = $movimientos->where('tipo', 'cargo')->count();
         $totalCargos  = $movimientos->where('tipo', 'cargo')->sum('monto');
 
+        $esEmpresaGlobal = (bool) (optional(\App\Models\Empresas::find($empresaId))->requiere_unidad_gasto ?? false);
+        $equipos = $esEmpresaGlobal
+            ? Equipo::where('id_empresa', $empresaId)
+                ->where('tipo', 'Tractos / Camiones')
+                ->orderBy('id_equipo')
+                ->get()
+            : collect();
+
         return [
             'cuenta' => $cuenta,
-           'movimientos' => $resultado['movimientos'],
-    'saldoAnterior' => $resultado['saldoAnterior'],
-    'saldoActual' => $resultado['saldoActual'],
+            'movimientos' => $resultado['movimientos'],
+            'saldoAnterior' => $resultado['saldoAnterior'],
+            'saldoActual' => $resultado['saldoActual'],
             'conteo_depositos' => $conteoDepositos,
             'total_depositos' => $totalDepositos,
             'conteo_cargos' => $conteoCargos,
             'total_cargos' => $totalCargos,
-             'cuentas' => $cuentas
+            'cuentas' => $cuentas,
+            'equipos' => $equipos,
+            'esEmpresaGlobal' => $esEmpresaGlobal,
         ];
     }
     public function getsaldoActualFecha($cuenta, $fecha_ini, $fecha_fin)
@@ -251,6 +261,7 @@ class BancosService
                             'cuenta_bancaria_id' => $banco->id,
                             'banco'              => $banco->nombre_banco,
                             'cuenta'             => $banco,
+                            'id_equipo'          => $data['id_equipo'] ?? null,
                             'monto'              => $data['monto'],
                             'fecha'              => $data['fecha_movimiento'],
                             'concepto'           => 'Interés bancario: ' . ($data['concepto'] ?? ('Rendimiento ' . $banco->nombre_banco)),
@@ -459,19 +470,34 @@ class BancosService
     {
         $idEmpresa = $user->id_empresa;
 
+        $cuentas = Bancos::where('id_empresa', $idEmpresa)
+            ->where('estado', 1)
+            ->get();
+
+        $catBancoIdsDesdeCuentas = $cuentas->pluck('cat_banco_id')
+            ->filter()
+            ->unique()
+            ->values();
+
         $catbancos = CatBanco::activos()
-            ->where('id_empresa', $idEmpresa)
-            ->withCount('cuentas')
+            ->where(function ($q) use ($idEmpresa, $catBancoIdsDesdeCuentas) {
+                $q->where('id_empresa', $idEmpresa);
+                if ($catBancoIdsDesdeCuentas->isNotEmpty()) {
+                    $q->orWhereIn('id', $catBancoIdsDesdeCuentas);
+                }
+            })
+            ->withCount([
+                'cuentas' => function ($q) use ($idEmpresa) {
+                    $q->where('id_empresa', $idEmpresa)
+                        ->where('estado', 1);
+                },
+            ])
             ->orderBy('orden')
             ->get()
             ->map(function ($banco) {
                 $banco->tiene_cuentas = $banco->cuentas_count > 0;
                 return $banco;
             });
-
-        $cuentas = Bancos::where('id_empresa', $idEmpresa)
-            ->where('estado', 1)
-            ->get();
 
         $equipos = Equipo::where('id_empresa', $idEmpresa)
             ->where('tipo', 'Tractos / Camiones')
@@ -545,8 +571,18 @@ class BancosService
     {
         $idEmpresa = $idEmpresa ?? auth()->user()?->id_empresa;
 
-        $catBanco = CatBanco::where('id', $idCatBanco)
+        $tieneCuentasEmpresa = Bancos::where('cat_banco_id', $idCatBanco)
             ->where('id_empresa', $idEmpresa)
+            ->where('estado', 1)
+            ->exists();
+
+        $catBanco = CatBanco::where('id', $idCatBanco)
+            ->where(function ($q) use ($idEmpresa, $tieneCuentasEmpresa) {
+                $q->where('id_empresa', $idEmpresa);
+                if ($tieneCuentasEmpresa) {
+                    $q->orWhere('id', '>', 0);
+                }
+            })
             ->firstOrFail();
 
         $cuentas = Bancos::where('cat_banco_id', $catBanco->id)
