@@ -30,7 +30,8 @@
                         </div>
                         <div class="col-md-3">
                             <label class="form-label mb-1">Módulo / Entidad</label>
-                            <select id="filtroModulo" class="form-select select2" multiple="multiple" data-placeholder="Todos los módulos">
+                            <select id="filtroModulo" class="form-select select2" multiple="multiple"
+                                data-placeholder="Todos los módulos">
                                 @if (isset($modulosAgrupados))
                                     @foreach ($modulosAgrupados as $categoria => $modulos)
                                         <optgroup label="{{ $categoria }}">
@@ -44,8 +45,8 @@
                         </div>
                         <div class="col-md-3">
                             <label class="form-label mb-1">Campo modificado</label>
-                            <input type="text" id="filtroCampoModificado" class="form-control" list="camposAuditoriaSugeridos"
-                                placeholder="Ej: tipo_viaje_seleccion">
+                            <input type="text" id="filtroCampoModificado" class="form-control"
+                                list="camposAuditoriaSugeridos" placeholder="Ej: tipo_viaje_seleccion">
                             <datalist id="camposAuditoriaSugeridos">
                                 <option value="tipo_viaje_seleccion"></option>
                                 <option value="estatus"></option>
@@ -58,7 +59,8 @@
                             </datalist>
                         </div>
                         <div class="col-md-4">
-                            <label class="form-label mb-1">Rango de fechas <small class="text-muted">(se ignora al buscar contenedores)</small></label>
+                            <label class="form-label mb-1">Rango de fechas <small class="text-muted">(se ignora al buscar
+                                    contenedores)</small></label>
                             <input type="text" id="auditoriaRange" class="form-control"
                                 placeholder="Selecciona un rango">
                         </div>
@@ -66,18 +68,21 @@
 
                     <div class="row g-2 mb-3 align-items-end">
                         <div class="col-md-8">
-                            <label class="form-label mb-1">Contenedores / Referencias <small class="text-muted">(uno o varios separados por coma, espacio o salto de línea — busca por LIKE sin límite de fechas)</small></label>
-                            <textarea id="contenedor" class="form-control" rows="2"
-                                placeholder="Ej: ISZ24, ISZ25, IS491, S508, ZVD30..."></textarea>
+                            <label class="form-label mb-1">Contenedores / Referencias <small class="text-muted">(uno o
+                                    varios separados por coma, espacio o salto de línea — busca sin límite de
+                                    fechas)</small></label>
+                            <textarea id="contenedor" class="form-control" rows="2" placeholder="Ej: ISZ24, ISZ25, IS491, S508, ZVD30..."></textarea>
                         </div>
                         <div class="col-md-4 d-flex gap-2">
                             <button class="btn btn-primary flex-fill mb-0" id="btnBuscar">
                                 Buscar
                             </button>
-                            <button class="btn btn-success flex-fill mb-0" id="btnExportarExcel" type="button" title="Exportar resultados filtrados a Excel">
+                            <button class="btn btn-success flex-fill mb-0" id="btnExportarExcel" type="button"
+                                title="Exportar resultados filtrados a Excel">
                                 Exportar Excel
                             </button>
-                            <button class="btn btn-outline-secondary mb-0" id="btnLimpiarFiltros" type="button" title="Limpiar filtros">
+                            <button class="btn btn-outline-secondary mb-0" id="btnLimpiarFiltros" type="button"
+                                title="Limpiar filtros">
                                 Limpiar
                             </button>
                         </div>

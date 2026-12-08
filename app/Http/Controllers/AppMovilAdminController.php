@@ -28,6 +28,14 @@ class AppMovilAdminController extends Controller
     public function __construct(GastosService $gastosService, OperadorService $operadorService)
     {
         $this->middleware('auth');
+        $this->middleware(function ($request, $next) {
+            $user = auth()->user();
+            if (!$user || ((int) $user->es_admin !== 1 && !$user->can('app-admin-movil'))) {
+                abort(403, 'No autorizado para administrar la App Móvil.');
+            }
+
+            return $next($request);
+        });
         $this->gastosService = $gastosService;
         $this->operadorService = $operadorService;
     }
