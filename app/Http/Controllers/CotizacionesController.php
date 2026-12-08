@@ -271,7 +271,7 @@ class CotizacionesController extends Controller
 
         //     });
 
-        $cotizaciones = $this->CotizacionesService->obtenerCotizacionesparametros('Pendiente');
+        $cotizaciones = $this->CotizacionesService->obtenerCotizacionesparametros('Pendiente', null, null, null, null, null, true);
 
         return response()->json(['list' => $cotizaciones]);
     }
@@ -2682,6 +2682,9 @@ $this->CotizacionesService->procesarDocumento(
     ->where('d.num_contenedor', $r->numContenedor);
 
         $cotizacion = Cotizaciones::with('docCotizacion', 'Cliente')
+            ->when($esCliente && (int) auth()->user()->es_admin !== 1, function ($q) {
+                $q->where('id_cliente', auth()->user()->id_cliente);
+            })
             ->whereHas('docCotizacion', function ($q) use ($r) {
                 $q->where('num_contenedor', $r->numContenedor);
             })

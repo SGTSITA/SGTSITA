@@ -891,7 +891,7 @@
                         </div>
                         <ul class="menu menu-gray-600 menu-hover-primary fw-semibold order-1">
                             <li class="menu-item">
-                                <a href="#" target="_blank" class="menu-link px-2">+52 561 068 5796</a>
+                                <a href="javascript:void(0)" class="menu-link px-2" style="cursor: default;">+52 561 068 5796</a>
                             </li>
                         </ul>
                     </div>

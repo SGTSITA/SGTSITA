@@ -565,7 +565,7 @@
                         documentos: documentosSeleccionados,
                         modo: modo,
                         tipo_reporte: $('input[name="tipo_reporte"]:checked').val() || 'predeterminado',
-                        separar_unidades: $('#checkSepararUnidadesCxc').length ? ($('#checkSepararUnidadesCxc').is(':checked') ? 1 : 0) : 1,
+                        separar_unidades: $('#checkSepararUnidadesCxc').length ? ($('#checkSepararUnidadesCxc').is(':checked') ? 1 : 0) : 0,
                     },
                     xhrFields: {
                         responseType: 'blob', // Indicar que esperamos una respuesta tipo blob (archivo)
