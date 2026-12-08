@@ -14,6 +14,38 @@ class ApiValidationController extends Controller
     public function __construct(ApiValidationService $apiValidationService)
     {
         $this->apiValidationService = $apiValidationService;
+
+        // Bloquear que usuarios externos de cliente (id_cliente > 0, no admin)
+        // consuman endpoints internos del dashboard o de operadores vía API.
+        $this->middleware(function ($request, $next) {
+            $user = $request->user() ?? auth()->user();
+            if ($user && (int) $user->id_cliente > 0 && (int) $user->es_admin !== 1) {
+                return $this->apiResponse(false, 'No autorizado para acceder a módulos internos.', [], 403);
+            }
+
+            return $next($request);
+        })->except([
+            'login',
+            'checkAppVersion',
+            'guardarAppLogs',
+            'getClienteOperaciones',
+            'getClienteInfoViaje',
+            'getClienteEvidenciasDocumentos',
+            'guardarCoordenadas',
+            'iniciarViaje',
+            'aperturaContenedor',
+            'finalizarViajeOperador',
+            'obtenerEstatusFlujo',
+        ]);
+    }
+
+    private function resolverEmpresaAutorizada(Request $request, $user): int
+    {
+        if ($user && (int) $user->es_admin === 1 && $request->filled('id_empresa')) {
+            return (int) $request->id_empresa;
+        }
+
+        return (int) ($user?->id_empresa ?? 0);
     }
 
     private function apiResponse($success, $message, $data = [], $status = 200)
@@ -52,7 +84,7 @@ class ApiValidationController extends Controller
     public function getOperacionActiva(Request $request)
     {
         $user = $request->user();
-        $empresaId = $request->id_empresa ?? $user->id_empresa;
+        $empresaId = $this->resolverEmpresaAutorizada($request, $user);
 
         $res = $this->apiValidationService->getOperacionActiva($user, $empresaId);
         return $this->forwardResponse($res);
@@ -61,7 +93,7 @@ class ApiValidationController extends Controller
     public function getCotizaciones(Request $request)
     {
         $user = $request->user();
-        $empresaId = $request->id_empresa ?? $user->id_empresa;
+        $empresaId = $this->resolverEmpresaAutorizada($request, $user);
 
         $res = $this->apiValidationService->getCotizaciones($empresaId);
         return $this->forwardResponse($res);
@@ -70,7 +102,7 @@ class ApiValidationController extends Controller
     public function getViajes(Request $request)
     {
         $user = $request->user();
-        $empresaId = $request->id_empresa ?? $user->id_empresa;
+        $empresaId = $this->resolverEmpresaAutorizada($request, $user);
 
         $res = $this->apiValidationService->getViajes($empresaId);
         return $this->forwardResponse($res);
@@ -79,7 +111,7 @@ class ApiValidationController extends Controller
     public function getContenedores(Request $request)
     {
         $user = $request->user();
-        $empresaId = $request->id_empresa ?? $user->id_empresa;
+        $empresaId = $this->resolverEmpresaAutorizada($request, $user);
 
         $res = $this->apiValidationService->getContenedores($empresaId);
         return $this->forwardResponse($res);
@@ -88,7 +120,7 @@ class ApiValidationController extends Controller
     public function getReportes(Request $request)
     {
         $user = $request->user();
-        $empresaId = $request->id_empresa ?? $user->id_empresa;
+        $empresaId = $this->resolverEmpresaAutorizada($request, $user);
 
         $res = $this->apiValidationService->getReportes($empresaId);
         return $this->forwardResponse($res);
@@ -97,7 +129,7 @@ class ApiValidationController extends Controller
     public function getPlaneacion(Request $request)
     {
         $user = $request->user();
-        $empresaId = $request->id_empresa ?? $user->id_empresa;
+        $empresaId = $this->resolverEmpresaAutorizada($request, $user);
 
         $res = $this->apiValidationService->getPlaneacion($empresaId, $request->fecha_inicio, $request->fecha_fin);
         return $this->forwardResponse($res);
@@ -237,7 +269,7 @@ class ApiValidationController extends Controller
     public function getCatalogsProgramarViaje(Request $request)
     {
         $user = $request->user();
-        $empresaId = $request->id_empresa ?? $user->id_empresa;
+        $empresaId = $this->resolverEmpresaAutorizada($request, $user);
 
        /*  $debugCot = \DB::table('cotizaciones')->where('id', 1192)->first();
         $debugAsig = \DB::table('asignaciones')->where('id_contenedor', 1192)->first();
@@ -273,7 +305,7 @@ class ApiValidationController extends Controller
     public function getBancosMobile(Request $request)
     {
         $user = $request->user();
-        $empresaId = $request->id_empresa ?? $user->id_empresa;
+        $empresaId = $this->resolverEmpresaAutorizada($request, $user);
         if ($user) {
             $user->id_empresa = $empresaId;
         }
@@ -287,11 +319,9 @@ class ApiValidationController extends Controller
 
     public function exportarReporteBancoMobile(Request $request, $id)
     {
-        $user = $request->user();
+        $user = $request->user() ?? auth()->user();
         if ($user) {
-            if ($request->has('id_empresa')) {
-                $user->id_empresa = $request->id_empresa;
-            }
+            $user->id_empresa = $this->resolverEmpresaAutorizada($request, $user);
             auth()->setUser($user);
         }
 
@@ -318,11 +348,9 @@ class ApiValidationController extends Controller
             return true;
         });
 
-        $user = $request->user();
+        $user = $request->user() ?? auth()->user();
         if ($user) {
-            if ($request->has('id_empresa')) {
-                $user->id_empresa = $request->id_empresa;
-            }
+            $user->id_empresa = $this->resolverEmpresaAutorizada($request, $user);
             auth()->setUser($user);
         }
 
@@ -592,6 +620,10 @@ class ApiValidationController extends Controller
         if (!$this->authorizeTokenQuery($request)) {
             return response()->json(['success' => false, 'mensaje' => 'No autorizado.'], 401);
         }
+        $user = auth()->user();
+        if ($user && (int) $user->id_cliente > 0 && (int) $user->es_admin !== 1) {
+            return $this->apiResponse(false, 'No autorizado para descargar reportes internos.', [], 403);
+        }
         return $this->exportarReporteBancoMobile($request, $id);
     }
 
@@ -599,6 +631,10 @@ class ApiValidationController extends Controller
     {
         if (!$this->authorizeTokenQuery($request)) {
             return response()->json(['success' => false, 'mensaje' => 'No autorizado.'], 401);
+        }
+        $user = auth()->user();
+        if ($user && (int) $user->id_cliente > 0 && (int) $user->es_admin !== 1) {
+            return $this->apiResponse(false, 'No autorizado para descargar reportes internos.', [], 403);
         }
         return $this->generarReporteMobile($request);
     }

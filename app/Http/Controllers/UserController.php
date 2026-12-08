@@ -16,6 +16,46 @@ use App\Models\Client;
 
 class UserController extends Controller
 {
+    public function __construct()
+    {
+        $this->middleware(function ($request, $next) {
+            $user = auth()->user();
+            if (!$user) {
+                abort(401, 'No autenticado');
+            }
+
+            if ((int) $user->es_admin !== 1) {
+                abort(403, 'Solo administradores pueden cambiar de empresa.');
+            }
+
+            return $next($request);
+        })->only(['cambiarEmpresa']);
+
+        $this->middleware(function ($request, $next) {
+            $user = auth()->user();
+            if (!$user) {
+                abort(401, 'No autenticado');
+            }
+
+            if ((int) $user->es_admin !== 1 && !$user->can('roles-permisos-users')) {
+                abort(403, 'No autorizado para gestionar usuarios.');
+            }
+
+            return $next($request);
+        })->except(['cambiarEmpresa']);
+    }
+
+    private function autorizarObjetivoUsuario(User $target): void
+    {
+        $actor = auth()->user();
+        if ((int) $actor->es_admin === 1) {
+            return;
+        }
+
+        if ((int) $target->es_admin === 1 || (int) $target->id_empresa !== (int) $actor->id_empresa) {
+            abort(403, 'No autorizado para gestionar este usuario.');
+        }
+    }
     /**
      * Display a listing of the resource.
      *
@@ -110,10 +150,17 @@ class UserController extends Controller
             'id_cliente' => 'nullable|integer|min:0',
         ]);
 
+        $actor = auth()->user();
         $input = $request->only(['name', 'email', 'password', 'id_empresa', 'id_cliente']);
         $input['password'] = Hash::make($input['password']);
 
-        $input['es_admin'] = $request->has('es_admin');
+        if ((int) $actor->es_admin === 1) {
+            $input['es_admin'] = $request->boolean('es_admin');
+        } else {
+            $input['es_admin'] = false;
+            $input['id_empresa'] = $actor->id_empresa;
+        }
+
         $rolesInput = $request->input('roles');
         $roles = is_array($rolesInput) ? $rolesInput : [$rolesInput];
 
@@ -142,7 +189,8 @@ class UserController extends Controller
      */
     public function show($id)
     {
-        $user = User::find($id);
+        $user = User::findOrFail($id);
+        $this->autorizarObjetivoUsuario($user);
         return view('users.show', compact('user'));
     }
 
@@ -154,7 +202,8 @@ class UserController extends Controller
      */
     public function edit($id)
     {
-        $user = User::find($id);
+        $user = User::findOrFail($id);
+        $this->autorizarObjetivoUsuario($user);
         $roles = Role::pluck('name', 'name')->all();
         $userRole = $user->roles->pluck('name', 'name')->all();
 
@@ -191,14 +240,26 @@ class UserController extends Controller
             'roles' => 'required'
         ]);
 
-        $input = $request->all();
+        $user = User::findOrFail($id);
+        $this->autorizarObjetivoUsuario($user);
+
+        $actor = auth()->user();
+        $input = $request->only(['name', 'email', 'password']);
         if (!empty($input['password'])) {
             $input['password'] = Hash::make($input['password']);
         } else {
             $input = Arr::except($input, array('password'));
         }
 
-        $user = User::findOrFail($id);
+        if ((int) $actor->es_admin === 1) {
+            if ($request->filled('id_empresa')) {
+                $input['id_empresa'] = $request->input('id_empresa');
+            }
+            if ($request->has('es_admin')) {
+                $input['es_admin'] = $request->boolean('es_admin');
+            }
+        }
+
         $input['id_cliente'] = $user->id_cliente;
         $user->update($input);
         DB::table('model_has_roles')->where('model_id', $id)->delete();
@@ -221,6 +282,7 @@ class UserController extends Controller
     public function destroy(Request $request, $id)
     {
         $user = User::findOrFail($id);
+        $this->autorizarObjetivoUsuario($user);
 
         if (auth()->id() == $user->id) {
             if ($request->ajax() || $request->wantsJson()) {
@@ -250,6 +312,7 @@ class UserController extends Controller
     public function restore($id)
     {
         $user = User::withTrashed()->findOrFail($id);
+        $this->autorizarObjetivoUsuario($user);
         $user->restore();
 
         Session::flash('success', 'Usuario reactivado con éxito');
@@ -276,6 +339,7 @@ class UserController extends Controller
     {
         try {
             $user = User::findOrFail($id);
+            $this->autorizarObjetivoUsuario($user);
 
             // Generar una contraseña temporal
             $tempPassword = Str::random(8);
