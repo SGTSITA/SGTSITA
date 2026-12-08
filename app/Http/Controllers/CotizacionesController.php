@@ -479,6 +479,11 @@ class CotizacionesController extends Controller
 
     public function getSubclientes($clienteId)
     {
+        $user = auth()->user();
+        if ($user && (int) $user->id_cliente > 0 && (int) $user->es_admin !== 1 && (int) $clienteId !== (int) $user->id_cliente) {
+            abort(403, 'No autorizado para consultar subclientes de otro cliente.');
+        }
+
         // Buscar los subclientes asociados al cliente
         $subclientes = Subclientes::where('id_empresa', '=', auth()->user()->id_empresa)->where('id_cliente', $clienteId)->get();
 
