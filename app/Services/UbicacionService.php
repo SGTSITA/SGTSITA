@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\Log;
 
 use App\Traits\SISGPSTrait as SISGPSTrait;
 use App\Traits\NaanixGPSTrait as NaanixGPSTrait;
+use App\Traits\TelcelGpsTrait;
 
 class UbicacionService
 {
@@ -693,6 +694,11 @@ private function consultarGpsPorGrupos(array $grupos): array
 
             case 'https://www.rastreogps.com/':
                 $resultados = array_merge($resultados, $this->consultarSisGpsGrupo($items, $credenciales));
+                break;
+
+            case 'https://api.3dtracking.net/api/v1.0':
+            case 'https://api.3dtracking.net/api/v1.0/':
+                $resultados = array_merge($resultados, $this->consultarTelcelGrupo($items, $credenciales));
                 break;
         }
     }
@@ -1416,6 +1422,165 @@ private function consultarSisGpsGrupo(array $items, array $credenciales): array
 
     return $resultados;
 }
+private function consultarTelcelGrupo(array $items, array $credenciales): array
+{
+    $resultados = [];
+    $inicio = microtime(true);
+
+    $username = $credenciales['username'] ?? ($credenciales['user'] ?? ($credenciales['email'] ?? null));
+    $password = $credenciales['password'] ?? null;
+
+    try {
+        $lastMinutes = (int) config('services.TelcelGps.last_minutes', 30);
+        $posicionesResp = TelcelGpsTrait::getLatestPositions($username, $password, '*', $lastMinutes);
+
+        if (!$posicionesResp->success) {
+            foreach ($items as $item) {
+                $resultados[] = $this->formatearResultadoGps($item, [
+                    'ubicacion' => [
+                        'lat'        => 0,
+                        'lng'        => 0,
+                        'velocidad'  => null,
+                        'imei'       => $item['imei'] ?? null,
+                        'deviceName' => null,
+                        'mcType'     => null,
+                        'datac'      => $posicionesResp->data ?? null,
+                        'esDatoEmp'  => $item['esDatoEmp'] ?? null,
+                        'tipoEquipo' => $item['TipoEquipo'] ?? null,
+                    ],
+                    'tipogps'         => 'Telcel GPS',
+                    'status'          => false,
+                    'messageAp'       => $posicionesResp->message ?: 'Error al consultar Telcel GPS',
+                    'tiemporespuesta' => round((microtime(true) - $inicio) * 1000, 2),
+                ]);
+            }
+
+            return $resultados;
+        }
+
+        $porImei = [];
+        $porUid = [];
+        $porName = [];
+
+        foreach ($posicionesResp->data as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $parsed = TelcelGpsTrait::extractPositionData($entry);
+            if ($parsed['imei'] !== '') {
+                $porImei[$parsed['imei']] = $entry;
+            }
+            if ($parsed['uid'] !== '') {
+                $porUid[strtoupper($parsed['uid'])] = $entry;
+            }
+            if (!empty($parsed['deviceName'])) {
+                $porName[TelcelGpsTrait::normalizeTelcelKey((string) $parsed['deviceName'])] = $entry;
+            }
+        }
+
+        $unitListResp = null;
+
+        foreach ($items as $item) {
+            $imeiItem = trim((string) ($item['imei'] ?? ''));
+            $uidKey = strtoupper($imeiItem);
+            $equipoKey = TelcelGpsTrait::normalizeTelcelKey((string) ($item['equipo'] ?? ''));
+            $placasKey = TelcelGpsTrait::normalizeTelcelKey((string) ($item['placas'] ?? ''));
+
+            $entry = ($imeiItem !== '' && isset($porImei[$imeiItem]))
+                ? $porImei[$imeiItem]
+                : (($uidKey !== '' && isset($porUid[$uidKey]))
+                    ? $porUid[$uidKey]
+                    : (($equipoKey !== '' && isset($porName[$equipoKey]))
+                        ? $porName[$equipoKey]
+                        : (($placasKey !== '' && isset($porName[$placasKey]))
+                            ? $porName[$placasKey]
+                            : null)));
+
+            // Fallback: si no reportó en la ventana reciente, buscar Uid en catálogo y consultar última posición sin filtro de tiempo
+            if (!$entry) {
+                if ($unitListResp === null) {
+                    $unitListResp = TelcelGpsTrait::getUnitList($username, $password);
+                }
+
+                $targetUid = null;
+                if ($unitListResp->success && is_array($unitListResp->data)) {
+                    $unitMatch = ($imeiItem !== '' && isset($unitListResp->data['map_por_imei'][$imeiItem]))
+                        ? $unitListResp->data['map_por_imei'][$imeiItem]
+                        : (($uidKey !== '' && isset($unitListResp->data['map_por_uid'][$uidKey]))
+                            ? $unitListResp->data['map_por_uid'][$uidKey]
+                            : (($equipoKey !== '' && isset($unitListResp->data['map_por_name'][$equipoKey]))
+                                ? $unitListResp->data['map_por_name'][$equipoKey]
+                                : (($placasKey !== '' && isset($unitListResp->data['map_por_name'][$placasKey]))
+                                    ? $unitListResp->data['map_por_name'][$placasKey]
+                                    : null)));
+
+                    $targetUid = is_array($unitMatch) ? ($unitMatch['Uid'] ?? $unitMatch['uid'] ?? null) : null;
+                }
+
+                if (!empty($targetUid)) {
+                    $singleResp = TelcelGpsTrait::getLatestPositions($username, $password, (string) $targetUid, null);
+                    if ($singleResp->success && !empty($singleResp->data) && is_array($singleResp->data[0] ?? null)) {
+                        $entry = $singleResp->data[0];
+                    }
+                }
+            }
+
+            if ($entry) {
+                $p = TelcelGpsTrait::extractPositionData($entry);
+                $ubicacion = [
+                    'lat'        => $p['lat'],
+                    'lng'        => $p['lng'],
+                    'velocidad'  => $p['velocidad'],
+                    'imei'       => $p['imei'] !== '' ? $p['imei'] : $imeiItem,
+                    'deviceName' => $p['deviceName'] ?? 'Telcel GPS',
+                    'mcType'     => $p['heading'],
+                    'timestamp'  => $p['timestamp'],
+                    'address'    => $p['address'],
+                    'datac'      => $entry,
+                    'esDatoEmp'  => $item['esDatoEmp'] ?? null,
+                    'tipoEquipo' => $item['TipoEquipo'] ?? null,
+                ];
+
+                $status = (floatval($ubicacion['lat']) != 0 && floatval($ubicacion['lng']) != 0);
+
+                $resultados[] = $this->formatearResultadoGps($item, [
+                    'ubicacion'       => $ubicacion,
+                    'tipogps'         => 'Telcel GPS',
+                    'status'          => $status,
+                    'messageAp'       => $status ? 'Sin error' : 'Sin ubicación para mostrar',
+                    'tiemporespuesta' => round((microtime(true) - $inicio) * 1000, 2),
+                ]);
+            } else {
+                $resultados[] = $this->formatearResultadoGps($item, [
+                    'ubicacion' => [
+                        'lat'        => 0,
+                        'lng'        => 0,
+                        'velocidad'  => null,
+                        'imei'       => $imeiItem,
+                        'deviceName' => null,
+                        'mcType'     => null,
+                        'datac'      => [],
+                        'esDatoEmp'  => $item['esDatoEmp'] ?? null,
+                        'tipoEquipo' => $item['TipoEquipo'] ?? null,
+                    ],
+                    'tipogps'         => 'Telcel GPS',
+                    'status'          => false,
+                    'messageAp'       => 'Sin ubicación para mostrar',
+                    'tiemporespuesta' => round((microtime(true) - $inicio) * 1000, 2),
+                ]);
+            }
+        }
+    } catch (\Throwable $e) {
+        foreach ($items as $item) {
+            $resultados[] = $this->formatearResultadoGps(
+                $item,
+                $this->gpsErrorResponse($item, 'Telcel GPS', $e, $inicio)
+            );
+        }
+    }
+
+    return $resultados;
+}
 private function gpsErrorResponse(array $item, string $nombreGps, \Throwable $e, float $inicio): array
 {
     return [
@@ -1819,6 +1984,35 @@ if ($ubicacionApi) {
                 ];
 
                 $tipoGpsresponse = "SIS GPS";
+
+            break;
+
+            case 'https://api.3dtracking.net/api/v1.0':
+            case 'https://api.3dtracking.net/api/v1.0/':
+
+                $resTelcel = $this->consultarTelcelGrupo([
+                    [
+                        'contenedor'     => null,
+                        'contenedorB'    => null,
+                        'imei'           => $imei,
+                        'id_contenendor' => null,
+                        'tipoGps'        => $tipoGps,
+                        'credenciales'   => $credenciales,
+                        'placas'         => $placas,
+                        'TipoEquipo'     => $TipoEquipo,
+                        'esDatoEmp'      => $esDatoEmp,
+                        'equipo'         => $placas,
+                        'value'          => null,
+                        'gps_company_id' => null,
+                    ],
+                ], $credenciales);
+
+                if (!empty($resTelcel[0]['ubicacion'])) {
+                    $ubicacion = $resTelcel[0]['ubicacion'];
+                    $messageError = $resTelcel[0]['messageAp'] ?? $messageError;
+                }
+
+                $tipoGpsresponse = "Telcel GPS";
 
             break;
 

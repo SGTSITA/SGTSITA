@@ -7,12 +7,18 @@ use App\Models\Bancos;
 use App\Models\ComprobanteGastos;
 use App\Models\GastosOperadores;
 use App\Models\Operador;
+use App\Models\OperadorUsuario;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 
 class OperadorService
 {
+    public const MOBILE_OPERATOR_ROLES = [
+        'operadres movil app',
+        'operadores movil app',
+    ];
     /**
      * Obtiene los operadores (incluyendo eliminados) y pagos pendientes para la vista index.
      */
@@ -270,5 +276,172 @@ class OperadorService
     {
         $operador = Operador::withTrashed()->findOrFail($id);
         return (bool) $operador->restore();
+    }
+
+    /**
+     * Resuelve los IDs de empresas visibles para el usuario autenticado.
+     * Si el usuario tiene es_admin = true retorna null (acceso a todas las empresas).
+     * En caso contrario retorna únicamente la empresa activa con la que inició sesión (id_empresa).
+     */
+    protected function obtenerEmpresasVisibles($user): ?array
+    {
+        if (!$user || (bool) ($user->es_admin ?? false)) {
+            return null;
+        }
+
+        return !empty($user->id_empresa) ? [(int) $user->id_empresa] : [];
+    }
+
+    /**
+     * Obtiene los datos para el módulo de vinculación de Operadores Multi-Empresa con Usuarios App Móvil:
+     * - Operadores activos que aún NO existen en operador_usuario.
+     * - Usuarios activos con rol de operador móvil (Operadres Movil App / Operadores Movil App).
+     * - Vínculos activos existentes con soporte de búsqueda.
+     */
+    public function getDatosVinculacionAppMovil($user, ?string $buscar = null): array
+    {
+        $empresasVisibles = $this->obtenerEmpresasVisibles($user);
+
+        // 1. Operadores activos que NO están registrados en operador_usuario
+        $operadoresSinVincularQuery = Operador::with('Empresa')
+            ->whereNotExists(function ($query) {
+                $query->select(DB::raw(1))
+                    ->from('operador_usuario')
+                    ->whereColumn('operador_usuario.id_operador', 'operadores.id');
+            })
+            ->orderBy('nombre', 'asc')
+            ->orderBy('id_empresa', 'asc');
+
+        if ($empresasVisibles !== null) {
+            $operadoresSinVincularQuery->whereIn('operadores.id_empresa', $empresasVisibles);
+        }
+
+        $operadoresSinVincular = $operadoresSinVincularQuery->get();
+
+        // 2. Usuarios activos que únicamente tengan el rol de Operadores App Móvil
+        $usuariosAppMovil = User::with(['roles', 'operadoresVinculados.Empresa'])
+            ->whereHas('roles', function ($q) {
+                $q->whereIn(DB::raw('LOWER(TRIM(name))'), self::MOBILE_OPERATOR_ROLES);
+            })
+            ->orderBy('name', 'asc')
+            ->get();
+
+        // 3. Vínculos actuales en operador_usuario
+        $vinculosQuery = OperadorUsuario::with(['user.roles', 'operador.Empresa'])
+            ->whereHas('operador', function ($q) use ($empresasVisibles) {
+                $q->whereNull('deleted_at');
+                if ($empresasVisibles !== null) {
+                    $q->whereIn('id_empresa', $empresasVisibles);
+                }
+            })
+            ->whereHas('user', function ($q) {
+                $q->whereNull('deleted_at');
+            })
+            ->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc');
+
+        $buscarLimpio = trim((string) ($buscar ?? ''));
+        if ($buscarLimpio !== '') {
+            $vinculosQuery->where(function ($q) use ($buscarLimpio) {
+                $q->whereHas('operador', function ($qOp) use ($buscarLimpio) {
+                    $qOp->where('nombre', 'like', "%{$buscarLimpio}%")
+                        ->orWhere('curp', 'like', "%{$buscarLimpio}%")
+                        ->orWhere('telefono', 'like', "%{$buscarLimpio}%")
+                        ->orWhere('id', $buscarLimpio)
+                        ->orWhereHas('Empresa', function ($qEmp) use ($buscarLimpio) {
+                            $qEmp->where('nombre', 'like', "%{$buscarLimpio}%");
+                        });
+                })->orWhereHas('user', function ($qUsr) use ($buscarLimpio) {
+                    $qUsr->where('name', 'like', "%{$buscarLimpio}%")
+                        ->orWhere('email', 'like', "%{$buscarLimpio}%");
+                });
+            });
+        }
+
+        $vinculosOperadores = $vinculosQuery->get();
+
+        return [
+            'operadoresSinVincular' => $operadoresSinVincular,
+            'usuariosAppMovil' => $usuariosAppMovil,
+            'vinculosOperadores' => $vinculosOperadores,
+            'totalOperadoresSinVincular' => $operadoresSinVincular->count(),
+        ];
+    }
+
+    /**
+     * Vincula uno o varios operadores sin asignar a un usuario con rol de Operador App Móvil.
+     *
+     * @throws \DomainException
+     */
+    public function vincularOperadoresAUsuarioApp(int $userId, array $operadorIds, $authUser = null): int
+    {
+        return DB::transaction(function () use ($userId, $operadorIds, $authUser) {
+            $usuario = User::with('roles')->findOrFail($userId);
+
+            $tieneRolMovil = $usuario->roles->contains(function ($role) {
+                return in_array(strtolower(trim((string) $role->name)), self::MOBILE_OPERATOR_ROLES, true);
+            });
+
+            if (!$tieneRolMovil) {
+                throw new \DomainException('El usuario seleccionado no tiene asignado el rol de Operador App Móvil.');
+            }
+
+            $empresasVisibles = $this->obtenerEmpresasVisibles($authUser);
+            $idsNormalizados = collect($operadorIds)
+                ->map(fn ($id) => (int) $id)
+                ->filter(fn ($id) => $id > 0)
+                ->unique()
+                ->values();
+
+            if ($idsNormalizados->isEmpty()) {
+                throw new \DomainException('Debe seleccionar al menos un operador válido.');
+            }
+
+            $vinculados = 0;
+
+            foreach ($idsNormalizados as $idOperador) {
+                $operador = Operador::find($idOperador);
+                if (!$operador) {
+                    throw new \DomainException("El operador #{$idOperador} no existe o está dado de baja.");
+                }
+
+                if ($empresasVisibles !== null && !in_array((int) $operador->id_empresa, $empresasVisibles, true)) {
+                    throw new \DomainException("No tiene permiso para vincular al operador {$operador->nombre} (Empresa #{$operador->id_empresa}).");
+                }
+
+                $yaVinculado = OperadorUsuario::where('id_operador', $idOperador)->exists();
+                if ($yaVinculado) {
+                    throw new \DomainException("El operador {$operador->nombre} (#{$idOperador}) ya se encuentra vinculado a un usuario de la App Móvil.");
+                }
+
+                OperadorUsuario::create([
+                    'user_id' => $usuario->id,
+                    'id_operador' => $operador->id,
+                ]);
+
+                $vinculados++;
+            }
+
+            return $vinculados;
+        });
+    }
+
+    /**
+     * Elimina el vínculo entre un operador y un usuario de App Móvil.
+     *
+     * @throws \DomainException
+     */
+    public function desvincularOperadorUsuarioApp(int $vinculoId, $authUser = null): void
+    {
+        DB::transaction(function () use ($vinculoId, $authUser) {
+            $vinculo = OperadorUsuario::with('operador')->findOrFail($vinculoId);
+
+            $empresasVisibles = $this->obtenerEmpresasVisibles($authUser);
+            if ($empresasVisibles !== null && $vinculo->operador && !in_array((int) $vinculo->operador->id_empresa, $empresasVisibles, true)) {
+                throw new \DomainException('No tiene permiso para desvincular un operador de otra empresa.');
+            }
+
+            $vinculo->delete();
+        });
     }
 }

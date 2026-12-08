@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css" />
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
     <script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/l10n/es.js"></script>
+    <script src="/js/sgt/planeacion/precarga-diesel.js?v={{ filemtime(public_path('js/sgt/planeacion/precarga-diesel.js')) }}"></script>
 
     @php
         $asignacion = $cotizacion->DocCotizacion->Asignaciones;
@@ -270,6 +271,49 @@
                                             @endif
                                         </div>
                                     @endif
+                                    @if(!empty($desgloseDiesel['tiene_desglose']) && !empty($desgloseDiesel['items']))
+                                        <div class="mt-2">
+                                            <a class="btn btn-xs bg-gradient-info text-white text-decoration-none shadow-none mb-1 d-inline-flex align-items-center gap-1"
+                                               data-bs-toggle="collapse" href="#collapseDesgloseLitrosDiesel" role="button" aria-expanded="false">
+                                                <i class="fas fa-gas-pump"></i>
+                                                <span>Ver desglose ({{ count($desgloseDiesel['items']) }} cargas)</span>
+                                                <i class="fas fa-chevron-down ms-1" style="font-size: 10px;"></i>
+                                            </a>
+                                            <div class="collapse" id="collapseDesgloseLitrosDiesel">
+                                                <div class="card card-body p-2 border shadow-none bg-light text-start mt-1" style="font-size: 12px;">
+                                                    <ul class="list-unstyled mb-0">
+                                                        @foreach($desgloseDiesel['items'] as $dItem)
+                                                            <li class="py-1 {{ !$loop->last ? 'border-bottom' : '' }}">
+                                                                <div class="d-flex justify-content-between align-items-center gap-2">
+                                                                    <div>
+                                                                        <strong class="text-primary">{{ $dItem['contenedor'] }}</strong>
+                                                                        <span class="badge {{ $dItem['es_precarga'] ? 'bg-info' : 'bg-secondary' }} text-white ms-1" style="font-size: 9px;">
+                                                                            {{ $dItem['es_precarga'] ? 'Precarga' : 'Actual' }}
+                                                                        </span>
+                                                                    </div>
+                                                                    <div class="text-end text-nowrap">
+                                                                        <strong>{{ number_format((float) $dItem['litros'], 3) }} L</strong>
+                                                                        @if(!empty($dItem['monto']))
+                                                                            <span class="text-muted ms-1">(${{ number_format((float) $dItem['monto'], 2) }})</span>
+                                                                        @endif
+                                                                    </div>
+                                                                </div>
+                                                                @if(!empty($dItem['comprobantes']))
+                                                                    <div class="mt-1 d-inline-flex gap-1 flex-wrap">
+                                                                        @foreach($dItem['comprobantes'] as $cIdx => $rutaComp)
+                                                                            <a href="{{ asset($rutaComp) }}" target="_blank" class="badge bg-gradient-info text-white text-xxs text-decoration-none">
+                                                                                <i class="fas fa-receipt me-1"></i>Ticket {{ $cIdx + 1 }}
+                                                                            </a>
+                                                                        @endforeach
+                                                                    </div>
+                                                                @endif
+                                                            </li>
+                                                        @endforeach
+                                                    </ul>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    @endif
                                 </div>
                                 <div class="col-md-4 form-group mt-2">
                                     <label class="form-label font-weight-bold" for="litros_urea">Litros Urea</label>
@@ -346,8 +390,24 @@
                                                     $pago && $pago->fecha_pago && $pagoConBanco
                                                         ? date('d/m/Y', strtotime($pago->fecha_pago))
                                                         : '';
+                                                $esPrecargaHeredada = $gasto->esPrecargaHeredada($cotizacion->id ?? null);
+                                                $litrosPrecargaItem = 0;
+                                                if ($esPrecargaHeredada) {
+                                                    $histTmp = is_array($gasto->historial_reasignaciones) ? $gasto->historial_reasignaciones : [];
+                                                    for ($hi = count($histTmp) - 1; $hi >= 0; $hi--) {
+                                                        if (isset($histTmp[$hi]['litros']) && $histTmp[$hi]['litros'] !== null) {
+                                                            $litrosPrecargaItem = (float) $histTmp[$hi]['litros'];
+                                                            break;
+                                                        }
+                                                    }
+                                                }
                                             @endphp
-                                            <div class="row gasto-item align-items-center mb-3 border-bottom pb-3" data-gasto-id="{{ $gasto->id }}">
+                                            <div class="row gasto-item align-items-center mb-3 border-bottom pb-3"
+                                                 data-gasto-id="{{ $gasto->id }}"
+                                                 @if ($esPrecargaHeredada)
+                                                     data-precarga-id="{{ $gasto->id }}"
+                                                     data-precarga-litros="{{ $litrosPrecargaItem }}"
+                                                 @endif>
                                                 <input type="hidden" class="gasto-id-input" name="gasto_id[]" value="{{ $gasto->id }}">
                                                 <div class="col-md-3">
                                                     <label class="form-label mb-1">Motivo del gasto</label>
@@ -390,16 +450,41 @@
                                                                     @if ($historialItems->isNotEmpty())
                                                                         <ul class="list-unstyled mb-0 ps-1">
                                                                             @foreach ($historialItems as $idx => $h)
+                                                                                @php
+                                                                                    $accion = $h['accion'] ?? '';
+                                                                                    $isTanque = in_array($accion, ['deshecho_a_tanque', 'cancelado_y_precargado', 'retirado_a_tanque']);
+                                                                                    $etiquetaAccion = match ($accion) {
+                                                                                        'deshecho_a_tanque', 'cancelado_y_precargado' => 'Deshecho a tanque',
+                                                                                        'retirado_a_tanque' => 'Retirado a tanque',
+                                                                                        default => 'Aplicado a viaje',
+                                                                                    };
+                                                                                    $evidenciaObj = $h['evidencia'] ?? ($h['evidencia_origen'] ?? null);
+                                                                                    $comprobantes = is_array($evidenciaObj) ? ($evidenciaObj['comprobantes'] ?? []) : [];
+                                                                                @endphp
                                                                                 <li class="py-1 {{ !$loop->last ? 'border-bottom' : '' }}">
-                                                                                    <span class="badge bg-secondary me-1" style="font-size: 10px;">{{ $idx + 1 }}</span>
-                                                                                    <strong class="text-primary">{{ $h['contenedor'] ?? 'S/N' }}</strong>
-                                                                                    <span class="text-muted ms-1">({{ !empty($h['fecha']) ? \Carbon\Carbon::parse($h['fecha'])->format('d/m/Y H:i') : 'Fecha N/D' }})</span>
-                                                                                    @php
-                                                                                        $isTanque = in_array($h['accion'] ?? '', ['deshecho_a_tanque', 'cancelado_y_precargado']);
-                                                                                    @endphp
-                                                                                    <span class="badge {{ $isTanque ? 'bg-warning text-dark' : 'bg-success text-white' }} ms-1" style="font-size: 9px;">
-                                                                                        {{ $isTanque ? 'Deshecho a tanque' : 'Aplicado a viaje' }}
-                                                                                    </span>
+                                                                                    <div>
+                                                                                        <span class="badge bg-secondary me-1" style="font-size: 10px;">{{ $idx + 1 }}</span>
+                                                                                        <strong class="text-primary">{{ $h['contenedor'] ?? 'S/N' }}</strong>
+                                                                                        <span class="text-muted ms-1">({{ !empty($h['fecha']) ? \Carbon\Carbon::parse($h['fecha'])->format('d/m/Y H:i') : 'Fecha N/D' }})</span>
+                                                                                        <span class="badge {{ $isTanque ? 'bg-warning text-dark' : 'bg-success text-white' }} ms-1" style="font-size: 9px;">
+                                                                                            {{ $etiquetaAccion }}
+                                                                                        </span>
+                                                                                    </div>
+                                                                                    @if (!empty($h['monto']) || !empty($h['litros']) || !empty($comprobantes))
+                                                                                        <div class="mt-1 ps-3 text-muted" style="font-size: 11px;">
+                                                                                            @if (!empty($h['monto']))
+                                                                                                <span class="me-2"><i class="fas fa-dollar-sign"></i> {{ number_format((float) $h['monto'], 2) }}</span>
+                                                                                            @endif
+                                                                                            @if (!empty($h['litros']) && (float) $h['litros'] > 0)
+                                                                                                <span class="me-2"><i class="fas fa-gas-pump"></i> {{ number_format((float) $h['litros'], 3) }} L</span>
+                                                                                            @endif
+                                                                                            @foreach ($comprobantes as $cIdx => $rutaComp)
+                                                                                                <a href="{{ asset($rutaComp) }}" target="_blank" class="badge bg-info text-white text-decoration-none me-1">
+                                                                                                    <i class="fas fa-receipt me-1"></i>Ticket {{ $cIdx + 1 }}
+                                                                                                </a>
+                                                                                            @endforeach
+                                                                                        </div>
+                                                                                    @endif
                                                                                 </li>
                                                                             @endforeach
                                                                         </ul>
@@ -777,7 +862,7 @@
 
             function actualizarDisponibles() {
                 const selects = Array.from(container.querySelectorAll('.gasto-select'));
-                const seleccionados = selects.map(s => s.value).filter(v => v !== '' && v !== 'OTR01');
+                const seleccionados = selects.map(s => s.value).filter(v => v !== '' && v !== 'OTR01' && v !== 'GDI02');
 
                 selects.forEach((select) => {
                     const valorActual = select.value;
@@ -1015,112 +1100,15 @@
             actualizarDisponibles();
 
             // Detección de Precarga de Combustible al seleccionar o cambiar Unidad
-            const camionSelect = document.getElementById("cmbCamion");
-            const alertaPrecarga = document.getElementById("contenedorAlertaPrecarga");
-            const textoPrecarga = document.getElementById("textoAlertaPrecarga");
-            const btnAplicarPrecarga = document.getElementById("btnAplicarPrecarga");
-            let gastoPrecargaDisponible = null;
-
-            function verificarPrecargaUnidad(idEquipo) {
-                if (!idEquipo) {
-                    if (alertaPrecarga) alertaPrecarga.style.display = "none";
-                    gastoPrecargaDisponible = null;
-                    return;
-                }
-
-                fetch(`/planeaciones/equipos/${idEquipo}/combustible-precargado`)
-                    .then(res => res.json())
-                    .then(data => {
-                        const items = data.items || (data.gasto ? [data.gasto] : []);
-                        if (data.success && data.tiene_precarga && items.length > 0) {
-                            gastoPrecargaDisponible = items[0];
-                            if (textoPrecarga) {
-                                const orig = gastoPrecargaDisponible.origen_contenedor_num ? ` (Contenedor origen: <b>${gastoPrecargaDisponible.origen_contenedor_num}</b>)` : '';
-                                textoPrecarga.innerHTML = `La unidad cuenta con <b>${gastoPrecargaDisponible.monto_formateado}</b> de Diésel precargado en tanque disponible${orig}.`;
-                            }
-                            if (alertaPrecarga) alertaPrecarga.style.display = "block";
-                        } else {
-                            gastoPrecargaDisponible = null;
-                            if (alertaPrecarga) alertaPrecarga.style.display = "none";
-                        }
-                    })
-                    .catch(() => {
-                        gastoPrecargaDisponible = null;
-                        if (alertaPrecarga) alertaPrecarga.style.display = "none";
-                    });
-            }
-
-            if (camionSelect) {
-                camionSelect.addEventListener("change", function() {
-                    verificarPrecargaUnidad(this.value);
-                });
-                if (window.jQuery) {
-                    $(camionSelect).on("change select2:select", function() {
-                        verificarPrecargaUnidad($(this).val());
-                    });
-                }
-                if (camionSelect.value) {
-                    verificarPrecargaUnidad(camionSelect.value);
-                }
-            }
-
-            if (btnAplicarPrecarga) {
-                btnAplicarPrecarga.addEventListener("click", function() {
-                    if (!gastoPrecargaDisponible) return;
-
-                    let filaDiesel = null;
-                    container.querySelectorAll('.gasto-item').forEach(row => {
-                        const sel = row.querySelector('.gasto-select');
-                        if (sel && sel.value === 'GDI02') {
-                            filaDiesel = row;
-                        }
-                    });
-
-                    if (!filaDiesel) {
-                        if (botonGastos) {
-                            botonGastos.click();
-                            filaDiesel = container.querySelector('.gasto-item:last-child');
-                        }
-                    }
-
-                    if (filaDiesel) {
-                        filaDiesel.dataset.gastoId = gastoPrecargaDisponible.id;
-                        const idInput = filaDiesel.querySelector('.gasto-id-input');
-                        if (idInput) idInput.value = gastoPrecargaDisponible.id;
-
-                        const selMotivo = filaDiesel.querySelector('.gasto-select');
-                        if (selMotivo) {
-                            selMotivo.value = 'GDI02';
-                            selMotivo.dispatchEvent(new Event('change'));
-                        }
-
-                        const inputMonto = filaDiesel.querySelector('input[name="gasto_monto[]"]');
-                        if (inputMonto) inputMonto.value = gastoPrecargaDisponible.monto;
-
-                        const chkPago = filaDiesel.querySelector('.pagoInmediatoCheck');
-                        if (chkPago) {
-                            chkPago.checked = false;
-                            chkPago.dispatchEvent(new Event('change'));
-                        }
-
-                        let badgePrecarga = filaDiesel.querySelector('.badge-precarga-live');
-                        if (!badgePrecarga) {
-                            badgePrecarga = document.createElement('div');
-                            badgePrecarga.className = 'mt-1 badge-precarga-live';
-                            selMotivo.parentElement.appendChild(badgePrecarga);
-                        }
-                        badgePrecarga.innerHTML = `<span class="badge badge-sm bg-gradient-info text-white"><i class="fas fa-gas-pump me-1"></i> Precarga aplicada: <b>${gastoPrecargaDisponible.origen_contenedor_num || 'Viaje previo'}</b></span>`;
-
-                        Swal.fire({
-                            icon: 'success',
-                            title: 'Precarga aplicada',
-                            text: `Se aplicó el diésel precargado (${gastoPrecargaDisponible.monto_formateado}) a la planeación del viaje. No requerirá salida de banco.`,
-                            timer: 2500,
-                            showConfirmButton: false
-                        });
-
-                        if (alertaPrecarga) alertaPrecarga.style.display = "none";
-                    }
+            if (window.SgtPrecargaDiesel) {
+                window.SgtPrecargaDiesel.init({
+                    container: container,
+                    botonGastos: botonGastos,
+                    camionSelect: document.getElementById("cmbCamion"),
+                    alerta: document.getElementById("contenedorAlertaPrecarga"),
+                    texto: document.getElementById("textoAlertaPrecarga"),
+                    btnAplicar: document.getElementById("btnAplicarPrecarga"),
+                    litrosInputId: "litros_diesel"
                 });
             }
 

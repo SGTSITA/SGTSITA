@@ -147,12 +147,20 @@ document.addEventListener("DOMContentLoaded", function () {
             valueGetter: (params) =>
                 Number(params.data?.litros_capturados_viaje || 0),
             cellRenderer: (params) => {
+                const row = params.data || {};
                 const litrosCapturados = Number(params.value || 0);
+                const desglose = row.desglose_litros_diesel;
+                let badgeDesglose = "";
+                if (desglose && desglose.tiene_desglose && Array.isArray(desglose.items) && desglose.items.length > 0) {
+                    const encoded = encodeURIComponent(JSON.stringify(desglose));
+                    badgeDesglose = `<div><a href="#" class="badge bg-info text-white text-decoration-none btn-ver-desglose-diesel mt-1" data-desglose="${encoded}" style="font-size:10px;"><i class="fas fa-gas-pump me-1"></i>Ver desglose (${desglose.items.length})</a></div>`;
+                }
 
                 return `
                     <div>
                         <div class="fw-bold">${numberFormat(litrosCapturados, 3)}</div>
                         <div class="small text-muted">Guardado en este viaje</div>
+                        ${badgeDesglose}
                     </div>
                 `;
             },
@@ -173,12 +181,19 @@ document.addEventListener("DOMContentLoaded", function () {
                 const litrosCalculo = Number(row.litros_calculo_consumo || 0);
 
                 if (litrosCalculo > 0) {
+                    const desgloseCalc = row.desglose_litros_calculo;
+                    let badgeCalc = "";
+                    if (desgloseCalc && desgloseCalc.tiene_desglose && Array.isArray(desgloseCalc.items) && desgloseCalc.items.length > 0) {
+                        const encoded = encodeURIComponent(JSON.stringify(desgloseCalc));
+                        badgeCalc = `<div><a href="#" class="badge bg-info text-white text-decoration-none btn-ver-desglose-diesel mt-1" data-desglose="${encoded}" style="font-size:10px;"><i class="fas fa-gas-pump me-1"></i>Ver desglose (${desgloseCalc.items.length})</a></div>`;
+                    }
                     return `
                         <div>
                             <div class="fw-bold">${numberFormat(litrosCalculo, 3)}</div>
                             <div class="small text-muted">
                                 <strong>Tomado de:</strong> ${escapeHtml(row.litros_tomados_de_contenedor || "S/N")}
                             </div>
+                            ${badgeCalc}
                         </div>
                     `;
                 }
@@ -1106,4 +1121,51 @@ document.addEventListener("DOMContentLoaded", function () {
             }
         }
     }
+
+    document.addEventListener("click", function (e) {
+        const btn = e.target.closest(".btn-ver-desglose-diesel");
+        if (!btn) return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        let desglose = null;
+        try {
+            desglose = JSON.parse(decodeURIComponent(btn.dataset.desglose || ""));
+        } catch (err) {}
+        if (!desglose || !Array.isArray(desglose.items)) return;
+
+        let html = `<div class="text-start" style="font-size: 13px;">
+            <p class="mb-2"><strong>Total Litros:</strong> <span class="badge bg-primary text-white">${numberFormat(desglose.total_litros || 0, 3)} L</span></p>
+            <ul class="list-unstyled mb-0 border-top pt-2">`;
+
+        desglose.items.forEach((item) => {
+            const badgeTipo = item.es_precarga
+                ? '<span class="badge bg-info text-white ms-1" style="font-size:10px;">Precarga</span>'
+                : '<span class="badge bg-secondary text-white ms-1" style="font-size:10px;">Actual</span>';
+            const montoStr = item.monto ? ` · $${Number(item.monto).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "";
+            let ticketsHtml = "";
+            if (Array.isArray(item.comprobantes) && item.comprobantes.length > 0) {
+                ticketsHtml = '<div class="mt-1">' + item.comprobantes.map((ruta, i) => {
+                    const url = ruta.startsWith("http") || ruta.startsWith("/") ? ruta : `/${ruta}`;
+                    return `<a href="${url}" target="_blank" class="badge bg-info text-white text-decoration-none me-1"><i class="fas fa-receipt me-1"></i>Ticket ${i + 1}</a>`;
+                }).join("") + "</div>";
+            }
+            html += `<li class="py-2 border-bottom">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div><strong class="text-primary">${escapeHtml(item.contenedor || "S/N")}</strong>${badgeTipo}</div>
+                    <div class="fw-bold text-nowrap">${numberFormat(item.litros || 0, 3)} L<span class="text-muted fw-normal">${montoStr}</span></div>
+                </div>
+                ${ticketsHtml}
+            </li>`;
+        });
+        html += `</ul></div>`;
+
+        Swal.fire({
+            title: "Desglose de Litros Diésel",
+            html: html,
+            icon: "info",
+            confirmButtonText: "Cerrar",
+            width: "520px",
+        });
+    });
 });

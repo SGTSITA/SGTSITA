@@ -93,6 +93,15 @@
                                     @else
                                         <span class="badge bg-warning text-dark">Adelanto</span>
                                     @endif
+
+                                    @if ($p->etiqueta_origen)
+                                        <div class="mt-1">
+                                            <span class="badge bg-info bg-opacity-25 text-dark border border-info-subtle"
+                                                style="font-size: 0.64rem; padding: 2px 6px; font-weight: 500; white-space: normal; line-height: 1.2;">
+                                                {{ $p->etiqueta_origen }}
+                                            </span>
+                                        </div>
+                                    @endif
                                 </td>
 
                                 <td>{{ $p->banco->nombre_banco ?? 'N/A' }}</td>

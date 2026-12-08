@@ -58,6 +58,14 @@
                             @endif
                         </button>
                     </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link fw-bold {{ $activeTab === 'operadores_app' ? 'active' : '' }}" id="operadores-app-tab" data-bs-toggle="tab" data-bs-target="#tab-operadores-app" type="button" role="tab" aria-controls="tab-operadores-app" aria-selected="{{ $activeTab === 'operadores_app' ? 'true' : 'false' }}">
+                            <i class="fa fa-user-check me-1 text-success"></i> Operadores App Móvil
+                            @if(isset($totalOperadoresSinVincular) && $totalOperadoresSinVincular > 0)
+                                <span class="badge bg-warning text-dark rounded-pill ms-1 text-xxs" title="Operadores pendientes de vincular">{{ $totalOperadoresSinVincular }}</span>
+                            @endif
+                        </button>
+                    </li>
                 </ul>
             </div>
             
@@ -655,6 +663,210 @@
 
                     </div>
 
+                    <!-- ========================================== -->
+                    <!-- TAB 5: VINCULACIÓN OPERADORES APP MÓVIL    -->
+                    <!-- ========================================== -->
+                    <div class="tab-pane fade {{ $activeTab === 'operadores_app' ? 'show active' : '' }}" id="tab-operadores-app" role="tabpanel" aria-labelledby="operadores-app-tab">
+                        @if ($errors->any())
+                            <div class="alert alert-danger text-white text-sm mb-3">
+                                <ul class="mb-0 ps-3">
+                                    @foreach ($errors->all() as $error)
+                                        <li>{{ $error }}</li>
+                                    @endforeach
+                                </ul>
+                            </div>
+                        @endif
+
+                        <!-- Resumen rápido -->
+                        <div class="row g-3 mb-4">
+                            <div class="col-md-4">
+                                <div class="card border shadow-none bg-light mb-0 h-100">
+                                    <div class="card-body p-3 d-flex align-items-center justify-content-between">
+                                        <div>
+                                            <span class="text-xs text-uppercase text-secondary fw-bold">Operadores sin vincular</span>
+                                            <h4 class="mb-0 fw-bold {{ ($totalOperadoresSinVincular ?? 0) > 0 ? 'text-warning' : 'text-success' }}">
+                                                {{ $totalOperadoresSinVincular ?? 0 }}
+                                            </h4>
+                                        </div>
+                                        <i class="fa fa-user-clock fa-2x {{ ($totalOperadoresSinVincular ?? 0) > 0 ? 'text-warning' : 'text-success' }} opacity-7"></i>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="card border shadow-none bg-light mb-0 h-100">
+                                    <div class="card-body p-3 d-flex align-items-center justify-content-between">
+                                        <div>
+                                            <span class="text-xs text-uppercase text-secondary fw-bold">Usuarios App Móvil (Rol Operadores)</span>
+                                            <h4 class="mb-0 fw-bold text-primary">{{ isset($usuariosAppMovil) ? $usuariosAppMovil->count() : 0 }}</h4>
+                                        </div>
+                                        <i class="fa fa-mobile-alt fa-2x text-primary opacity-7"></i>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="card border shadow-none bg-light mb-0 h-100">
+                                    <div class="card-body p-3 d-flex align-items-center justify-content-between">
+                                        <div>
+                                            <span class="text-xs text-uppercase text-secondary fw-bold">Vínculos activos</span>
+                                            <h4 class="mb-0 fw-bold text-success">{{ isset($vinculosOperadores) ? $vinculosOperadores->count() : 0 }}</h4>
+                                        </div>
+                                        <i class="fa fa-link fa-2x text-success opacity-7"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Formulario de Vinculación -->
+                        <div class="card border shadow-xs mb-4">
+                            <div class="card-header bg-light py-3">
+                                <h6 class="mb-0 fw-bold text-dark">
+                                    <i class="fa fa-link text-primary me-2"></i>Vincular Operadores Multi-Empresa a Usuario App Móvil
+                                </h6>
+                                <p class="text-xs text-secondary mb-0 mt-1">
+                                    Seleccione uno o varios operadores sin vincular y relaciónelos con su cuenta de usuario (rol <strong>Operadres Movil App</strong>) para que reciban sus asignaciones en la aplicación móvil.
+                                </p>
+                            </div>
+                            <div class="card-body">
+                                <form id="formVincularOperadorApp" action="{{ route('app-movil-admin.operadores-usuario.store') }}" method="POST">
+                                    @csrf
+                                    <div class="row g-3 align-items-end">
+                                        <div class="col-md-5">
+                                            <label for="selectUsuarioAppMovil" class="form-label text-xs text-uppercase fw-bold text-secondary">
+                                                Usuario App Móvil (Rol: Operadres Movil App) <span class="text-danger">*</span>
+                                            </label>
+                                            <select name="user_id" id="selectUsuarioAppMovil" class="form-select" required style="width: 100%;">
+                                                <option value="">-- Seleccionar usuario móvil --</option>
+                                                @foreach ($usuariosAppMovil ?? [] as $usrMovil)
+                                                    @php
+                                                        $cantVinculos = $usrMovil->operadoresVinculados ? $usrMovil->operadoresVinculados->count() : 0;
+                                                    @endphp
+                                                    <option value="{{ $usrMovil->id }}" {{ old('user_id') == $usrMovil->id ? 'selected' : '' }}>
+                                                        [#{{ $usrMovil->id }}] {{ $usrMovil->name }} — {{ $usrMovil->email }} ({{ $cantVinculos }} vinculado{{ $cantVinculos === 1 ? '' : 's' }})
+                                                    </option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+
+                                        <div class="col-md-5">
+                                            <label for="selectOperadoresSinVincular" class="form-label text-xs text-uppercase fw-bold text-secondary">
+                                                Operadores sin vincular ({{ (bool) (auth()->user()->es_admin ?? false) ? 'todas las empresas' : (auth()->user()->Empresa?->nombre ?? 'empresa actual') }}) <span class="text-danger">*</span>
+                                            </label>
+                                            <select name="operadores_ids[]" id="selectOperadoresSinVincular" class="form-select" multiple="multiple" required style="width: 100%;">
+                                                @foreach ($operadoresSinVincular ?? [] as $opLibre)
+                                                    <option value="{{ $opLibre->id }}" {{ is_array(old('operadores_ids')) && in_array($opLibre->id, old('operadores_ids')) ? 'selected' : '' }}>
+                                                        [#{{ $opLibre->id }}] {{ $opLibre->nombre }} — {{ $opLibre->Empresa?->nombre ?? 'Empresa #' . $opLibre->id_empresa }}{{ $opLibre->telefono ? ' · Tel: ' . $opLibre->telefono : '' }}
+                                                    </option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+
+                                        <div class="col-md-2">
+                                            <button type="submit" class="btn btn-primary w-100 mb-0"
+                                                {{ (isset($operadoresSinVincular) && $operadoresSinVincular->isEmpty()) || (isset($usuariosAppMovil) && $usuariosAppMovil->isEmpty()) ? 'disabled' : '' }}>
+                                                <i class="fa fa-link me-1"></i> Vincular
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    @if (isset($operadoresSinVincular) && $operadoresSinVincular->isEmpty())
+                                        <div class="mt-3 text-xs text-success fw-semibold">
+                                            <i class="fa fa-check-circle me-1"></i> Todos los operadores activos ya están vinculados a un usuario de la App Móvil.
+                                        </div>
+                                    @endif
+                                    @if (isset($usuariosAppMovil) && $usuariosAppMovil->isEmpty())
+                                        <div class="mt-3 text-xs text-danger fw-semibold">
+                                            <i class="fa fa-exclamation-triangle me-1"></i> No se encontraron usuarios activos con el rol <code>Operadres Movil App</code> / <code>Operadores Movil App</code>.
+                                        </div>
+                                    @endif
+                                </form>
+                            </div>
+                        </div>
+
+                        <!-- Tabla de Vínculos Activos -->
+                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                            <h6 class="mb-0 fw-bold text-dark">
+                                <i class="fa fa-users-cog text-success me-2"></i>Relación de Operadores y Usuarios App Móvil
+                            </h6>
+                            <form action="{{ route('app-movil-admin.index') }}" method="GET" class="d-flex gap-2" style="max-width: 420px; width: 100%;">
+                                <input type="hidden" name="tab" value="operadores_app">
+                                <input type="text" name="buscar_vinculo" class="form-control form-control-sm" placeholder="Buscar operador, empresa, usuario o correo..." value="{{ $buscarVinculo ?? '' }}">
+                                <button type="submit" class="btn btn-sm btn-primary mb-0">
+                                    <i class="fa fa-search"></i>
+                                </button>
+                                @if (!empty($buscarVinculo))
+                                    <a href="{{ route('app-movil-admin.index', ['tab' => 'operadores_app']) }}" class="btn btn-sm btn-outline-secondary mb-0">Limpiar</a>
+                                @endif
+                            </form>
+                        </div>
+
+                        <div class="table-responsive">
+                            <table class="table align-items-center mb-0">
+                                <thead>
+                                    <tr>
+                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7">Usuario App Móvil</th>
+                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 ps-2">Operador (ID / Nombre)</th>
+                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 ps-2">Empresa del Operador</th>
+                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 ps-2">Teléfono / CURP</th>
+                                        <th class="text-uppercase text-secondary text-xxs font-weight-bolder opacity-7 ps-2">Fecha Vinculación</th>
+                                        <th class="text-secondary opacity-7 text-center">Acciones</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @forelse ($vinculosOperadores ?? [] as $vinculo)
+                                        <tr>
+                                            <td>
+                                                <div class="d-flex flex-column px-2 py-1">
+                                                    <h6 class="mb-0 text-sm">
+                                                        <i class="fa fa-mobile-alt text-primary me-1"></i>{{ $vinculo->user?->name ?? 'N/A' }}
+                                                        <span class="text-xs text-muted fw-normal">(#{{ $vinculo->user_id }})</span>
+                                                    </h6>
+                                                    <p class="text-xs text-secondary mb-0">{{ $vinculo->user?->email ?? 'Sin correo' }}</p>
+                                                </div>
+                                            </td>
+                                            <td>
+                                                <h6 class="mb-0 text-sm">
+                                                    <span class="badge bg-light text-dark border me-1">#{{ $vinculo->id_operador }}</span>
+                                                    {{ $vinculo->operador?->nombre ?? 'N/A' }}
+                                                </h6>
+                                            </td>
+                                            <td>
+                                                <span class="badge bg-gradient-info text-white text-xxs">
+                                                    {{ $vinculo->operador?->Empresa?->nombre ?? ('Empresa #' . ($vinculo->operador?->id_empresa ?? 'N/A')) }}
+                                                </span>
+                                            </td>
+                                            <td>
+                                                <span class="text-xs d-block text-dark">{{ $vinculo->operador?->telefono ?: '—' }}</span>
+                                                <span class="text-xxs text-secondary font-monospace">{{ $vinculo->operador?->curp ?: '—' }}</span>
+                                            </td>
+                                            <td>
+                                                <span class="text-xs text-secondary">
+                                                    {{ $vinculo->created_at ? $vinculo->created_at->format('d/m/Y H:i') : '—' }}
+                                                </span>
+                                            </td>
+                                            <td class="text-center align-middle">
+                                                <form action="{{ route('app-movil-admin.operadores-usuario.destroy', $vinculo->id) }}" method="POST" class="d-inline"
+                                                    onsubmit="return confirmarEliminacion(this, '¿Desea desvincular al operador {{ addslashes($vinculo->operador?->nombre ?? '#' . $vinculo->id_operador) }} del usuario {{ addslashes($vinculo->user?->name ?? '#' . $vinculo->user_id) }}? Dejará de recibir asignaciones de este operador en la app móvil.')">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                    <button type="submit" class="btn btn-xs btn-outline-danger mb-0" title="Desvincular operador">
+                                                        <i class="fa fa-unlink me-1"></i> Desvincular
+                                                    </button>
+                                                </form>
+                                            </td>
+                                        </tr>
+                                    @empty
+                                        <tr>
+                                            <td colspan="6" class="text-center py-4 text-muted">
+                                                <i class="fa fa-unlink fa-2x text-secondary mb-2 d-block opacity-5"></i>
+                                                No se encontraron vínculos de operadores con la App Móvil.
+                                            </td>
+                                        </tr>
+                                    @endforelse
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
                 </div>
             </div>
         </div>
@@ -958,6 +1170,63 @@
                 });
             });
         }
+
+        const formVincularOperadorApp = document.getElementById('formVincularOperadorApp');
+        if (formVincularOperadorApp) {
+            formVincularOperadorApp.addEventListener('submit', function() {
+                Swal.fire({
+                    title: 'Vinculando operador(es)...',
+                    html: '<div class="py-2 text-center"><p class="text-sm text-secondary mb-0">Guardando relación en la App Móvil. Por favor espere...</p></div>',
+                    allowOutsideClick: false,
+                    allowEscapeKey: false,
+                    showConfirmButton: false,
+                    didOpen: () => {
+                        Swal.showLoading();
+                    }
+                });
+            });
+        }
     });
 </script>
+@endsection
+
+@section('select2')
+    <script src="{{ asset('assets/vendor/select2/dist/js/select2.min.js') }}"></script>
+    <script>
+        function initVinculacionSelect2() {
+            if (typeof $ === 'undefined' || !$.fn.select2) {
+                return;
+            }
+            if ($('#selectUsuarioAppMovil').length) {
+                if ($('#selectUsuarioAppMovil').hasClass('select2-hidden-accessible')) {
+                    $('#selectUsuarioAppMovil').select2('destroy');
+                }
+                $('#selectUsuarioAppMovil').select2({
+                    placeholder: '-- Seleccionar usuario móvil --',
+                    allowClear: true,
+                    width: '100%'
+                });
+            }
+            if ($('#selectOperadoresSinVincular').length) {
+                if ($('#selectOperadoresSinVincular').hasClass('select2-hidden-accessible')) {
+                    $('#selectOperadoresSinVincular').select2('destroy');
+                }
+                $('#selectOperadoresSinVincular').select2({
+                    placeholder: 'Seleccione uno o varios operadores sin vincular...',
+                    allowClear: true,
+                    width: '100%'
+                });
+            }
+        }
+
+        $(document).ready(function() {
+            initVinculacionSelect2();
+            const tabBtn = document.getElementById('operadores-app-tab');
+            if (tabBtn) {
+                tabBtn.addEventListener('shown.bs.tab', function() {
+                    initVinculacionSelect2();
+                });
+            }
+        });
+    </script>
 @endsection

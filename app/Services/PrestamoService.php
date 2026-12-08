@@ -166,7 +166,7 @@ class PrestamoService
      */
     public function getPrestamosPagosDetalle(int $idPrestamo): array
     {
-        $prestamo = Prestamo::with(['operador', 'pagoprestamos'])->findOrFail($idPrestamo);
+        $prestamo = Prestamo::with(['operador', 'pagoprestamos', 'movimientoBanco'])->findOrFail($idPrestamo);
         $historial = $prestamo->pagoprestamos()->orderBy('created_at')->get();
 
         return [
@@ -187,7 +187,7 @@ class PrestamoService
 
         $operador = Operador::findOrFail($idOperador);
 
-        $prestamos = Prestamo::with(['operador', 'banco', 'pagoprestamos'])
+        $prestamos = Prestamo::with(['operador', 'banco', 'pagoprestamos', 'movimientoBanco'])
             ->where('id_operador', $idOperador)
             ->when(!$user->is_admin, function ($q) use ($user) {
                 $q->whereHas('operador', function ($q2) use ($user) {
@@ -302,7 +302,8 @@ class PrestamoService
         $prestamos = Prestamo::with([
             'operador',
             'banco.catBanco',
-            'pagoprestamos.liquidacion.Viajes.Contenedores'
+            'pagoprestamos.liquidacion.Viajes.Contenedores',
+            'movimientoBanco',
         ])
             ->where('id_operador', $idOperador)
             ->when(!$user->is_admin, function ($q) use ($user) {

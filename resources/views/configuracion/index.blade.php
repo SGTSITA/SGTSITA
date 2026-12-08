@@ -12,20 +12,22 @@
                     <!-- Card header -->
                     <div class="card-header d-flex justify-content-between align-items-center">
                         <h3 class="mb-0">Configuracion Sistema</h3>
-                        <div class="d-flex gap-2">
-                            <form id="formRespaldoCompletoIndex" action="{{ route('backups.sistema_completo.generar') }}" method="POST" class="d-inline">
-                                @csrf
-                                <button type="button" class="btn btn-sm btn-success" onclick="confirmarRespaldoCompletoIndex();">
-                                    <i class="fas fa-archive me-1"></i> Respaldo Completo (Docs + BD)
-                                </button>
-                            </form>
-                            <a href="{{ route('descargar.db') }}" class="btn btn-sm btn-primary" onclick="event.preventDefault(); confirmarDescargaDb(this.href);">
-                                <i class="fas fa-database me-1"></i> Descargar Base de Datos
-                            </a>
-                            <a href="{{ route('backups.historiales') }}" class="btn btn-sm btn-info">
-                                <i class="fas fa-file-archive me-1"></i> Respaldos de Historiales (ZIP)
-                            </a>
-                        </div>
+                        @if (auth()->check() && (int) auth()->user()->es_admin === 1)
+                            <div class="d-flex gap-2">
+                                <form id="formRespaldoCompletoIndex" action="{{ route('backups.sistema_completo.generar') }}" method="POST" class="d-inline">
+                                    @csrf
+                                    <button type="button" class="btn btn-sm btn-success" onclick="confirmarRespaldoCompletoIndex();">
+                                        <i class="fas fa-archive me-1"></i> Respaldo Completo (Docs + BD)
+                                    </button>
+                                </form>
+                                <a href="{{ route('descargar.db') }}" class="btn btn-sm btn-primary" onclick="event.preventDefault(); confirmarDescargaDb(this.href);">
+                                    <i class="fas fa-database me-1"></i> Descargar Base de Datos
+                                </a>
+                                <a href="{{ route('backups.historiales') }}" class="btn btn-sm btn-info">
+                                    <i class="fas fa-file-archive me-1"></i> Respaldos de Historiales (ZIP)
+                                </a>
+                            </div>
+                        @endif
                     </div>
 
                     <div class="card-body mb-5">

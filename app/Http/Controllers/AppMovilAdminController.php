@@ -9,7 +9,9 @@ use App\Models\Gasto;
 use App\Models\GastosOperadores;
 use App\Models\Cotizaciones;
 use App\Models\DocumCotizacion;
+use App\Http\Requests\VincularOperadorAppRequest;
 use App\Services\GastosService;
+use App\Services\OperadorService;
 use App\Models\Configuracion;
 use App\Models\GlobalConfig;
 use Illuminate\Http\Request;
@@ -21,11 +23,13 @@ use Carbon\Carbon;
 class AppMovilAdminController extends Controller
 {
     protected $gastosService;
+    protected OperadorService $operadorService;
 
-    public function __construct(GastosService $gastosService)
+    public function __construct(GastosService $gastosService, OperadorService $operadorService)
     {
         $this->middleware('auth');
         $this->gastosService = $gastosService;
+        $this->operadorService = $operadorService;
     }
 
     public function index(Request $request)
@@ -214,6 +218,14 @@ class AppMovilAdminController extends Controller
             }
         }
 
+        // 5. Vinculación de Operadores Multi-Empresa con Usuarios App Móvil
+        $buscarVinculo = $request->input('buscar_vinculo', '');
+        $datosVinculacion = $this->operadorService->getDatosVinculacionAppMovil(auth()->user(), $buscarVinculo);
+        $operadoresSinVincular = $datosVinculacion['operadoresSinVincular'];
+        $usuariosAppMovil = $datosVinculacion['usuariosAppMovil'];
+        $vinculosOperadores = $datosVinculacion['vinculosOperadores'];
+        $totalOperadoresSinVincular = $datosVinculacion['totalOperadoresSinVincular'];
+
         return view('app_movil_admin.index', compact(
             'bitacoras',
             'configuracion',
@@ -230,7 +242,12 @@ class AppMovilAdminController extends Controller
             'appLogs',
             'totalLogsDia',
             'totalErrorsDia',
-            'totalHttpDia'
+            'totalHttpDia',
+            'buscarVinculo',
+            'operadoresSinVincular',
+            'usuariosAppMovil',
+            'vinculosOperadores',
+            'totalOperadoresSinVincular'
         ));
     }
 
@@ -289,6 +306,9 @@ class AppMovilAdminController extends Controller
 
     private function verificarGastoPagado(int $idAsignacion, string $tipoConcepto): bool
     {
+        $idContenedor = Asignaciones::where('id', $idAsignacion)->value('id_contenedor');
+        $idCotizacion = $idContenedor ? DocumCotizacion::where('id', $idContenedor)->value('id_cotizacion') : null;
+
         return Gasto::withTrashed()->where(function($q) use ($idAsignacion, $tipoConcepto) {
                 $q->where(function($q2) use ($idAsignacion, $tipoConcepto) {
                     $q2->where('origen_legacy_id', $idAsignacion)
@@ -300,6 +320,7 @@ class AppMovilAdminController extends Controller
                        ->where('vinculable_id', $idAsignacion);
                 })->where('concepto', 'like', "%{$tipoConcepto}%");
             })
+            ->sinPrecargaHeredada($idCotizacion)
             ->where(function($q) {
                 $q->whereIn('estatus', ['pagado', 'pagado_parcial'])
                   ->orWhereHas('pagos', function($q2) {
@@ -509,6 +530,10 @@ class AppMovilAdminController extends Controller
         $costoDieselModificado = ($request->filled('costo') && floatval($request->costo) != floatval($bitacora->costo));
         $comprobanteDieselModificado = $request->hasFile('comprobante_diesel_file');
 
+        $idCotizacionActual = $asignacion?->id_contenedor
+            ? DocumCotizacion::where('id', $asignacion->id_contenedor)->value('id_cotizacion')
+            : null;
+
         $gastoDieselExistente = Gasto::withTrashed()->where(function($q) use ($idAsignacion) {
             $q->where(function($q2) use ($idAsignacion) {
                 $q2->where('origen_legacy_id', $idAsignacion)
@@ -518,7 +543,9 @@ class AppMovilAdminController extends Controller
                 $q2->where('tipo_vinculo', 'asignacion')
                    ->where('vinculable_id', $idAsignacion);
             })->where('concepto', 'like', '%Diesel%');
-        })->first();
+        })
+        ->sinPrecargaHeredada($idCotizacionActual)
+        ->first();
 
         $pagoDieselDesincronizado = $gastoDieselExistente
             && $gastoDieselExistente->pagos()->where('estatus', 'aplicado')->where('monto', '!=', $costoDieselVal)->exists();
@@ -612,11 +639,13 @@ class AppMovilAdminController extends Controller
                     }
                 }
 
-                // 3. Actualizar litros de diesel o urea en cotizacion
+                // 3. Actualizar litros de diesel o urea en cotizacion (sumando precargas heredadas si existen)
                 $cotizacion = Cotizaciones::find($idCotizacion);
                 if ($cotizacion) {
                     if ($request->filled('litros')) {
-                        $cotizacion->litros_diesel = $request->litros;
+                        $litrosHeredados = app(\App\Services\PlaneacionService::class)
+                            ->obtenerLitrosPrecargasHeredadasAsignacion($idAsignacion, $cotizacion->id);
+                        $cotizacion->litros_diesel = round(floatval($request->litros) + $litrosHeredados, 3);
                     }
                     if ($request->filled('litros_urea')) {
                         $cotizacion->litros_urea = $request->litros_urea;
@@ -901,5 +930,57 @@ class AppMovilAdminController extends Controller
         ));
 
         return $pdf->stream("reporte_viaticos_" . ($idAsignacion ?? 'general') . ".pdf");
+    }
+
+    /**
+     * Vincula uno o varios operadores sin asignar a un usuario con rol de App Móvil.
+     */
+    public function vincularOperadorUsuario(VincularOperadorAppRequest $request)
+    {
+        try {
+            $vinculados = $this->operadorService->vincularOperadoresAUsuarioApp(
+                (int) $request->validated('user_id'),
+                $request->validated('operadores_ids'),
+                auth()->user()
+            );
+
+            $texto = $vinculados === 1
+                ? 'Operador vinculado correctamente al usuario de la App Móvil.'
+                : "{$vinculados} operadores vinculados correctamente al usuario de la App Móvil.";
+
+            return redirect()
+                ->route('app-movil-admin.index', ['tab' => 'operadores_app'])
+                ->with('success', $texto);
+        } catch (\DomainException $e) {
+            return redirect()
+                ->route('app-movil-admin.index', ['tab' => 'operadores_app'])
+                ->with('error', $e->getMessage());
+        } catch (\Throwable $e) {
+            return redirect()
+                ->route('app-movil-admin.index', ['tab' => 'operadores_app'])
+                ->with('error', 'No se pudo completar la vinculación: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Desvincula un operador de su usuario en la App Móvil.
+     */
+    public function desvincularOperadorUsuario($id)
+    {
+        try {
+            $this->operadorService->desvincularOperadorUsuarioApp((int) $id, auth()->user());
+
+            return redirect()
+                ->route('app-movil-admin.index', ['tab' => 'operadores_app'])
+                ->with('success', 'Operador desvinculado correctamente. Vuelve a estar disponible para asignación.');
+        } catch (\DomainException $e) {
+            return redirect()
+                ->route('app-movil-admin.index', ['tab' => 'operadores_app'])
+                ->with('error', $e->getMessage());
+        } catch (\Throwable $e) {
+            return redirect()
+                ->route('app-movil-admin.index', ['tab' => 'operadores_app'])
+                ->with('error', 'No se pudo desvincular al operador: ' . $e->getMessage());
+        }
     }
 }

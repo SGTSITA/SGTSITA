@@ -1324,7 +1324,7 @@ class LiquidacionesService
             ->filter(fn ($p) => $p->saldo_calculado > 0)
             ->sum('saldo_calculado');
 
-        $prestamosadelantosDetalles = Prestamo::with(['operador', 'pagoprestamos'])
+        $prestamosadelantosDetalles = Prestamo::with(['operador', 'pagoprestamos', 'movimientoBanco'])
             ->where('id_operador', $operadorId)
             ->get()
             ->filter(fn ($p) => $p->saldo_calculado > 0)

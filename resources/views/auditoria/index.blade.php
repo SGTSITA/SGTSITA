@@ -18,9 +18,9 @@
                     <h5 class="mb-0">Auditoría del sistema</h5>
                     <p class="text-sm mb-0">Registro de altas, cambios y eliminaciones</p>
 
-                    <div class="row mb-3">
-                        <div class="col-md-3">
-                            <label class="form-label">Empresa</label>
+                    <div class="row g-2 mb-2 mt-2">
+                        <div class="col-md-2">
+                            <label class="form-label mb-1">Empresa</label>
                             <select id="filtroEmpresa" class="form-select">
                                 <option value="">Todas</option>
                                 @foreach ($empresas as $empresa)
@@ -29,19 +29,56 @@
                             </select>
                         </div>
                         <div class="col-md-3">
-                            <label class="form-label">Referencia</label>
-                            <input type="text" id="contenedor" class="form-control" placeholder="Ej: ABC123">
+                            <label class="form-label mb-1">Módulo / Entidad</label>
+                            <select id="filtroModulo" class="form-select select2" multiple="multiple" data-placeholder="Todos los módulos">
+                                @if (isset($modulosAgrupados))
+                                    @foreach ($modulosAgrupados as $categoria => $modulos)
+                                        <optgroup label="{{ $categoria }}">
+                                            @foreach ($modulos as $clave => $etiqueta)
+                                                <option value="{{ $clave }}">{{ $etiqueta }}</option>
+                                            @endforeach
+                                        </optgroup>
+                                    @endforeach
+                                @endif
+                            </select>
                         </div>
-
+                        <div class="col-md-3">
+                            <label class="form-label mb-1">Campo modificado</label>
+                            <input type="text" id="filtroCampoModificado" class="form-control" list="camposAuditoriaSugeridos"
+                                placeholder="Ej: tipo_viaje_seleccion">
+                            <datalist id="camposAuditoriaSugeridos">
+                                <option value="tipo_viaje_seleccion"></option>
+                                <option value="estatus"></option>
+                                <option value="estatus_maniobra_id"></option>
+                                <option value="en_patio"></option>
+                                <option value="litros_diesel"></option>
+                                <option value="precio_viaje"></option>
+                                <option value="id_proveedor"></option>
+                                <option value="id_empresa"></option>
+                            </datalist>
+                        </div>
                         <div class="col-md-4">
-                            <label class="form-label">Rango de fechas</label>
+                            <label class="form-label mb-1">Rango de fechas <small class="text-muted">(se ignora al buscar contenedores)</small></label>
                             <input type="text" id="auditoriaRange" class="form-control"
                                 placeholder="Selecciona un rango">
                         </div>
+                    </div>
 
-                        <div class="col-md-2 d-flex align-items-end">
-                            <button class="btn btn-primary w-100" id="btnBuscar">
+                    <div class="row g-2 mb-3 align-items-end">
+                        <div class="col-md-8">
+                            <label class="form-label mb-1">Contenedores / Referencias <small class="text-muted">(uno o varios separados por coma, espacio o salto de línea — busca por LIKE sin límite de fechas)</small></label>
+                            <textarea id="contenedor" class="form-control" rows="2"
+                                placeholder="Ej: ISZ24, ISZ25, IS491, S508, ZVD30..."></textarea>
+                        </div>
+                        <div class="col-md-4 d-flex gap-2">
+                            <button class="btn btn-primary flex-fill mb-0" id="btnBuscar">
                                 Buscar
+                            </button>
+                            <button class="btn btn-success flex-fill mb-0" id="btnExportarExcel" type="button" title="Exportar resultados filtrados a Excel">
+                                Exportar Excel
+                            </button>
+                            <button class="btn btn-outline-secondary mb-0" id="btnLimpiarFiltros" type="button" title="Limpiar filtros">
+                                Limpiar
                             </button>
                         </div>
                     </div>
@@ -72,13 +109,23 @@
 
 @push('scripts')
     <script src="https://code.jquery.com/jquery-3.6.4.min.js"></script>
-
+    <script src="{{ asset('assets/vendor/select2/dist/js/select2.min.js') }}"></script>
     <script src="https://cdn.jsdelivr.net/npm/ag-grid-community/dist/ag-grid-community.min.js"></script>
 
     <script>
         let gridApi;
         let fechaInicio = null;
         let fechaFin = null;
+
+        $(document).ready(function() {
+            if ($.fn.select2) {
+                $('#filtroModulo').select2({
+                    placeholder: 'Todos los módulos',
+                    allowClear: true,
+                    width: '100%'
+                });
+            }
+        });
 
         const hoy = moment();
         const hace15Dias = moment().subtract(15, 'days');
@@ -103,27 +150,79 @@
             cargarDatos();
         });
 
-        function cargarDatos(page = 1) {
+        document.getElementById('btnLimpiarFiltros').addEventListener('click', function() {
+            document.getElementById('contenedor').value = '';
+            document.getElementById('filtroCampoModificado').value = '';
+            document.getElementById('filtroEmpresa').value = '';
+            document.getElementById('auditoriaRange').value = '';
+            fechaInicio = null;
+            fechaFin = null;
+            if (window.jQuery && $('#filtroModulo').length) {
+                $('#filtroModulo').val(null).trigger('change');
+            }
+            if (gridApi) {
+                gridApi.setGridOption('rowData', []);
+            }
+        });
+
+        document.getElementById('contenedor').addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' && (e.ctrlKey || !e.shiftKey)) {
+                e.preventDefault();
+                cargarDatos();
+            }
+        });
+
+        document.getElementById('filtroCampoModificado').addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                cargarDatos();
+            }
+        });
+
+        function buildAuditoriaParams(page = 1) {
             const params = new URLSearchParams({
                 page
             });
 
-            if (fechaInicio && fechaFin) {
+            const contenedor = (document.getElementById('contenedor').value || '').trim();
+            if (contenedor) {
+                params.append('referencia', contenedor);
+            } else if (fechaInicio && fechaFin) {
                 params.append('fecha_inicio', fechaInicio);
                 params.append('fecha_fin', fechaFin);
             }
-            const contenedor = document.getElementById('contenedor').value;
 
-            if (contenedor) {
-                params.append('referencia', contenedor);
+            const campoModificado = (document.getElementById('filtroCampoModificado').value || '').trim();
+            if (campoModificado) {
+                params.append('campo_modificado', campoModificado);
             }
-
-
 
             const empresaId = document.getElementById('filtroEmpresa').value;
             if (empresaId) {
                 params.append('empresa_id', empresaId);
             }
+
+            const modulos = $('#filtroModulo').val();
+            if (modulos) {
+                if (Array.isArray(modulos)) {
+                    modulos.forEach(m => {
+                        if (m) params.append('modulos[]', m);
+                    });
+                } else if (modulos.trim()) {
+                    params.append('modulo', modulos);
+                }
+            }
+
+            return params;
+        }
+
+        document.getElementById('btnExportarExcel').addEventListener('click', function() {
+            const params = buildAuditoriaParams(1);
+            window.location.href = `/admin/auditoria-data/export-excel?${params.toString()}`;
+        });
+
+        function cargarDatos(page = 1) {
+            const params = buildAuditoriaParams(page);
 
             fetch(`/admin/auditoria-data/inicial?${params}`)
                 .then(r => r.json())
@@ -152,7 +251,8 @@
             },
             {
                 headerName: 'Modelo',
-                field: 'model'
+                field: 'model',
+                valueGetter: p => p.data.modelo_label || p.data.model
             },
             {
                 headerName: 'ID Modelo',
@@ -268,7 +368,7 @@
         </div>
 
         <div class="col-md-4">
-            <b>Modelo:</b> ${data.modelo} #${data.modelo_id}
+            <b>Modelo:</b> ${data.modelo_label || data.modelo} #${data.modelo_id}
         </div>
 
         <div class="col-md-4">
@@ -336,7 +436,11 @@
             html += '</tbody></table></div>';
 
 
-            if (data.request_payload) {
+            const tienePayload = data.request_payload &&
+                typeof data.request_payload === 'object' &&
+                Object.keys(data.request_payload).length > 0;
+
+            if (tienePayload) {
                 html += `
             <hr>
             <button class="btn btn-sm btn-outline-secondary mb-2" onclick="togglePayload()">
@@ -353,13 +457,15 @@ ${JSON.stringify(data.request_payload, null, 2)}
 <a href="/admin/auditoria/${data.id}/pdf" target="_blank"
    class="btn btn-danger btn-sm">
    Descargar PDF
-</a>
+</a>`;
 
+            if (tienePayload) {
+                html += `
 <a href="/admin/auditoria/${data.id}/pdf?payload=1" target="_blank"
    class="btn btn-secondary btn-sm">
    PDF con payload
-</a>
-`;
+</a>`;
+            }
 
             document.getElementById('auditoriaDetalle').innerHTML = html;
         }

@@ -450,36 +450,53 @@ function getInfoViaje(startDate, endDate, numContenedor_, idContendor) {
                 "doda",
             ];
 
-            let documentos = response.documents;
-            let docs = Object.keys(documentos);
+            let documentos = response.documents || {};
+            let documentosResumen = response.documentos || {};
+            let cotizacionInfo = response.cotizacion || {};
             let allDocumentsCompleted = true;
             let documentosRequeridosFinal = [...documentosRequeridos];
 
-            if (documentos["cima"] == 1) {
+            const esCima =
+                Number(documentos["cima"] ?? documentosResumen["cima"] ?? 0) === 1;
+            if (esCima) {
+                $("#cima-label").removeClass("d-none");
                 documentosRequeridosFinal = documentosRequeridosFinal.filter(
                     (doc) => doc !== "doc_eir",
                 );
+            } else {
+                $("#cima-label").addClass("d-none");
             }
 
-            docs.forEach((doc) => {
+            documentosRequeridos.forEach((doc) => {
                 let documento = document.querySelector("#" + doc);
-                let valorDoc = documentos[doc];
+                let valorDoc = documentos[doc] ?? documentosResumen[doc] ?? null;
+
+                if (
+                    !valorDoc &&
+                    (doc === "carta_porte" || doc === "carta_porte_xml")
+                ) {
+                    valorDoc = cotizacionInfo[doc] ?? null;
+                }
+                if (!valorDoc && doc === "boleta_vacio") {
+                    valorDoc = cotizacionInfo["img_boleta"] ?? null;
+                }
+
+                const tieneDocumento =
+                    valorDoc !== null &&
+                    valorDoc !== undefined &&
+                    valorDoc !== false &&
+                    valorDoc !== 0 &&
+                    String(valorDoc).trim() !== "" &&
+                    String(valorDoc).trim().toLowerCase() !== "no";
 
                 if (documento) {
-                    documento.innerHTML =
-                        valorDoc != false && valorDoc != null
-                            ? `<i class="fas fa-circle-check text-success fa-lg"></i>`
-                            : `<i class="fas fa-circle-xmark text-secondary fa-lg"></i>`;
+                    documento.innerHTML = tieneDocumento
+                        ? `<i class="fas fa-circle-check text-success fa-lg"></i>`
+                        : `<i class="fas fa-circle-xmark text-secondary fa-lg"></i>`;
                 }
 
-                if (doc === "cima" && valorDoc == 1) {
-                    $("#cima-label").removeClass("d-none");
-                }
-
-                if (documentosRequeridosFinal.includes(doc)) {
-                    if (!valorDoc || valorDoc == 0) {
-                        allDocumentsCompleted = false;
-                    }
+                if (documentosRequeridosFinal.includes(doc) && !tieneDocumento) {
+                    allDocumentsCompleted = false;
                 }
             });
 

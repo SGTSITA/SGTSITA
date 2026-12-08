@@ -108,6 +108,28 @@ class Gasto extends Model
         return $q;
     }
 
+    /**
+     * Excluye gastos de diésel heredados por precarga de otro viaje (origen_cotizacion_id distinto).
+     * Evita que la captura de diésel propia del viaje (app / bitácora) sobrescriba o se bloquee por la precarga aplicada.
+     */
+    public function scopeSinPrecargaHeredada($query, $idCotizacion = null)
+    {
+        return $query->where(function ($q) use ($idCotizacion) {
+            $q->whereNull('origen_cotizacion_id');
+            if ($idCotizacion) {
+                $q->orWhere('origen_cotizacion_id', $idCotizacion);
+            }
+        });
+    }
+
+    /**
+     * Indica si el gasto es una precarga de diésel heredada de otro viaje respecto a la cotización dada.
+     */
+    public function esPrecargaHeredada($idCotizacion): bool
+    {
+        return !empty($this->origen_cotizacion_id) && (int) $this->origen_cotizacion_id !== (int) $idCotizacion;
+    }
+
     public function getMontoPagadoAttribute(): float
     {
         return (float) $this->pagos()

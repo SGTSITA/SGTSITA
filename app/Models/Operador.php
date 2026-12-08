@@ -48,6 +48,17 @@ class Operador extends Model
     }
 
 
+    public function Empresa()
+    {
+        return $this->belongsTo(Empresas::class, 'id_empresa');
+    }
+
+    public function usuariosApp()
+    {
+        return $this->belongsToMany(User::class, 'operador_usuario', 'id_operador', 'user_id')
+            ->withTimestamps();
+    }
+
     public function prestamos(){
          return $this->hasMany(Prestamo::class, 'id_operador', 'id');
     }

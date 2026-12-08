@@ -1003,24 +1003,58 @@ class CotizacionesService
 
     /**
      * Convierte viajes locales en viajes foráneos.
+     * Requiere que cada contenedor cuente con Boleta de Liberación y DODA para evitar que caiga a Documentos Faltantes.
      */
     public function convertirLocalForaneo(array $viajes, $user): array
     {
         $ids = $this->normalizarIdsViajes($viajes);
 
+        if (empty($ids)) {
+            return [
+                "Titulo" => "Sin selección",
+                "Mensaje" => "Seleccione al menos un contenedor para convertir a viaje foráneo.",
+                "TMensaje" => "warning",
+            ];
+        }
+
+        // Validar documentación obligatoria (Boleta de Liberación y DODA) antes de convertir
+        $sinDocumentos = [];
+        foreach ($ids as $id) {
+            $cot = Cotizaciones::find($id);
+            $doc = DocumCotizacion::where('id_cotizacion', $id)->first();
+            $faltan = !$doc || blank($doc->boleta_liberacion) || blank($doc->doda);
+
+            if (!$faltan && $cot && !empty($cot->referencia_full)) {
+                $secundaria = Cotizaciones::where('referencia_full', $cot->referencia_full)
+                    ->where('jerarquia', 'Secundario')
+                    ->with('DocCotizacion')
+                    ->first();
+                $docSec = $secundaria?->DocCotizacion;
+                if ($docSec && (blank($docSec->boleta_liberacion) || blank($docSec->doda))) {
+                    $faltan = true;
+                }
+            }
+
+            if ($faltan) {
+                $sinDocumentos[] = $doc?->num_contenedor ?: "ID #{$id}";
+            }
+        }
+
+        if (!empty($sinDocumentos)) {
+            return [
+                "Titulo" => "Documentos faltantes",
+                "Mensaje" => "No es posible convertir a viaje foráneo sin DODA y Boleta de Liberación. Contenedores incompletos: " . implode(', ', $sinDocumentos),
+                "TMensaje" => "warning",
+            ];
+        }
+
         DB::transaction(function () use ($ids) {
             foreach ($ids as $id) {
-                $doc = DocumCotizacion::where('id_cotizacion', $id)->first();
-                $estatusA = "Documentos Faltantes";
-                if ($doc && $doc->boleta_liberacion != null && $doc->doda != null) {
-                    $estatusA = "Pendiente";
-                }
-
                 $cotizacion = Cotizaciones::find($id);
                 if ($cotizacion) {
                     $cotizacion->tipo_viaje_seleccion = "local_to_foraneo";
                     $cotizacion->en_patio = 0;
-                    $cotizacion->estatus = $estatusA;
+                    $cotizacion->estatus = "Pendiente";
                     $cotizacion->fecha_entrega = Carbon::now();
                     $cotizacion->save();
                 }
@@ -1350,18 +1384,22 @@ class CotizacionesService
                 return $valor === '' || strtolower($valor) === 'null' ? null : $valor;
             };
 
-            $cot->id_subcliente = $data['id_subcliente'] ?? null;
-            $cot->id_empresa = $idEmpresaFinal;
-            $cot->id_proveedor = $idTransportista;
+            $esLocalConvertidoForaneo = ($cot->tipo_viaje_seleccion === 'local_to_foraneo');
+
+            // Al editar un viaje local NO se deben sobreescribir las columnas del viaje foráneo
+            // (id_subcliente, id_empresa, id_proveedor ni docum_cotizacion.id_empresa);
+            // la gestión local utiliza exclusivamente sus columnas dedicadas (*_local).
             $cot->empresa_local = $idEmpresaFinal;
             $cot->sub_cliente_local = $data['id_subcliente'] ?? null;
             $cot->transportista_local = $idTransportista;
             $cot->peso_reglamentario = 22;
-            $cot->origen = $data['origen'] ?? $cot->origen;
+            if (!$esLocalConvertidoForaneo) {
+                $cot->origen = $data['origen'] ?? $cot->origen;
+                $cot->fecha_modulacion = $fecha($data['fecha_modulacion'] ?? null);
+            }
             $cot->tamano = $data['tamano'] ?? $cot->tamano;
             $cot->peso_contenedor = $datosPesoLocalUpd['peso_contenedor'];
             $cot->sobrepeso = $datosPesoLocalUpd['sobrepeso'];
-            $cot->fecha_modulacion = $fecha($data['fecha_modulacion'] ?? null);
             $cot->cp_pedimento = $data['num_pedimento'] ?? $cot->cp_pedimento;
             $cot->cp_clase_ped = $data['cp_clase_ped'] ?? $cot->cp_clase_ped;
             $cot->bloque_local = $data['bloque'] ?? $cot->bloque_local;
@@ -1391,8 +1429,6 @@ class CotizacionesService
             $cot->confirmacion_sello = array_key_exists('confirmacion_sello', $data) ? filter_var($data['confirmacion_sello'], FILTER_VALIDATE_BOOLEAN) : null;
             $cot->agente_aduanal = $data['agente_aduanal'] ?? '';
             $cot->save();
-
-            $doc->id_empresa = $idEmpresaFinal;
 
             if (!empty($contenedorupdate) && $contenedorupdate !== $contenedorOriginal) {
                 $doc->num_contenedor = $contenedorupdate;
@@ -1894,7 +1930,7 @@ class CotizacionesService
                     $boletaLiberacion = ($boletaLiberacion && $secundaria->DocCotizacion->boleta_liberacion);
                     $cartaPorte = ($cartaPorte && $secundaria->carta_porte);
                     $boletaVacio = ($boletaVacio && $secundaria->img_boleta);
-                    $fotoPatio = ($fotoPatio && $secundaria->foto_patio);
+                    $fotoPatio = ($fotoPatio && $secundaria->DocCotizacion->foto_patio);
                     $numContenedor .= '  ' . $secundaria->DocCotizacion->num_contenedor;
                 }
 
@@ -1904,8 +1940,8 @@ class CotizacionesService
             return [
                 "NumContenedor" => $numContenedor,
                 "Estatus" => ($c->estatus == "Local") ? "Patio" : $c->estatus,
-                "Origen" => $c->origen,
-                "Destino" => $c->destino,
+                "Origen" => $c->origen_local ?? $c->origen,
+                "Destino" => $c->destino_local ?? $c->destino,
                 "Peso" => $c->peso_contenedor,
                 "BoletaLiberacion" => $boletaLiberacion,
                 "DODA" => $doda,
@@ -1927,12 +1963,12 @@ class CotizacionesService
     {
         $condicion = ($estatus != 'all') ? '=' : '!=';
         $contenedoresPendientes = Cotizaciones::join('docum_cotizacion as d', 'cotizaciones.id', '=', 'd.id_cotizacion')
-            ->join('estatus_maniobras as estat', 'estat.id', '=', 'cotizaciones.estatus_maniobra_id')
-            ->join('subclientes', 'subclientes.id', '=', 'cotizaciones.sub_cliente_local')
-            ->join('clients', 'clients.id', '=', 'subclientes.id_cliente')
-            ->join('empresas', 'empresas.id', '=', 'cotizaciones.empresa_local')
-            ->join('proveedores', 'proveedores.id', '=', 'cotizaciones.transportista_local')
-            ->leftjoin('navieras', 'navieras.id', '=', 'd.naviera_id')
+            ->leftJoin('estatus_maniobras as estat', 'estat.id', '=', 'cotizaciones.estatus_maniobra_id')
+            ->leftJoin('subclientes', 'subclientes.id', '=', 'cotizaciones.sub_cliente_local')
+            ->leftJoin('clients', 'clients.id', '=', 'cotizaciones.id_cliente')
+            ->leftJoin('empresas', 'empresas.id', '=', 'cotizaciones.empresa_local')
+            ->leftJoin('proveedores', 'proveedores.id', '=', 'cotizaciones.transportista_local')
+            ->leftJoin('navieras', 'navieras.id', '=', 'd.naviera_id')
             ->where('cotizaciones.id_cliente', $idCliente)
             ->where('cotizaciones.estatus_maniobra_id', $condicion, $estatus)
             ->when($ocultarForaneo, function ($query) {
@@ -1991,12 +2027,14 @@ class CotizacionesService
                     $docEir &= (bool) $secundaria->DocCotizacion->doc_eir;
                     $boletaLiberacion &= (bool) $secundaria->DocCotizacion->boleta_liberacion;
                     $boletaVacio &= (bool) $secundaria->img_boleta;
-                    $fotoPatio &= (bool) $secundaria->foto_patio;
+                    $fotoPatio &= (bool) $secundaria->DocCotizacion->foto_patio;
                     $numContenedor .= ' ' . $secundaria->DocCotizacion->num_contenedor;
                 }
 
                 $tipo = "Full";
             }
+
+            $fechaModLocal = $c->fecha_modulacion_local ?: $c->fecha_modulacion;
 
             return [
                 "NUM_CONTENEDOR_REFER" => $numContenedor,
@@ -2008,7 +2046,7 @@ class CotizacionesService
                 "Peso" => $c->peso_contenedor,
                 "Tamano" => $c->tamano,
                 "BoletaLiberacion" => $boletaLiberacion,
-                "FechaModulacion" => Carbon::parse($c->fecha_modulacion)->format('Y-m-d'),
+                "FechaModulacion" => $fechaModLocal ? Carbon::parse($fechaModLocal)->format('Y-m-d') : '',
                 "DODA" => $doda,
                 "foto_patio" => $fotoPatio,
                 "FormatoCartaPorte" => $docCCP,
@@ -2579,6 +2617,287 @@ class CotizacionesService
             }
 
             return $actualizados;
+        });
+    }
+
+    /**
+     * Actualiza una cotización (Sencillo o Full), su documentación, costos en viajes_costos,
+     * asignación de proveedor (si aplica) y póliza de provisión dentro de una transacción atómica.
+     *
+     * @throws \InvalidArgumentException|\DomainException
+     */
+    public function actualizarCotizacionDesdeEdit(int $id, array $data, bool $retencionAutomatica): array
+    {
+        $costosService = app(ViajesCostosService::class);
+        $contenedores = $data['Contenedores'] ?? [];
+        $tipoCotizacion = (string) ($data['TipoCotizacion'] ?? 'Sencillo');
+
+        if (empty($contenedores) || !is_array($contenedores)) {
+            throw new \DomainException('No se recibieron contenedores para actualizar.');
+        }
+
+        return DB::transaction(function () use ($id, $data, $retencionAutomatica, $costosService, $contenedores, $tipoCotizacion) {
+            $referenciaFull = null;
+            if ($tipoCotizacion === 'Full') {
+                $cotBase = Cotizaciones::findOrFail($id);
+                $referenciaFull = $cotBase->referencia_full;
+            }
+
+            $viaje = $this->resolverViajeDesdeRequest($tipoCotizacion, $id);
+
+            $precioViaje = $costosService->limpiarMonto($data['precio_viaje'] ?? 0);
+            $maniobra = $costosService->limpiarMonto($data['maniobra'] ?? 0);
+            $otro = $costosService->limpiarMonto($data['otro'] ?? 0);
+            $iva = $costosService->limpiarMonto($data['iva'] ?? 0);
+            $retencion = $costosService->limpiarMonto($data['retencion'] ?? 0);
+            $burreo = $costosService->limpiarMonto($data['burreo'] ?? 0);
+            $estadia = $costosService->limpiarMonto($data['estadia'] ?? 0);
+            $baseFactura = $costosService->limpiarMonto($data['base_factura'] ?? 0);
+            $baseTaref = $costosService->limpiarMonto($data['base_taref'] ?? 0);
+            $precioSobrePeso = $costosService->limpiarMonto($data['precio_sobre_peso'] ?? $data['precioSobrePeso'] ?? 0);
+
+            $pesoReglamentarioRaw = $data['peso_reglamentario'] ?? 22;
+
+            // Validar todos los contenedores y calcular sobrepeso acumulado del viaje
+            $contenedoresPreparados = [];
+            $sobrepesoTotalViaje = 0.0;
+
+            foreach ($contenedores as $contenedor) {
+                $numContenedor = str_replace(' ', '', (string) ($contenedor['num_contenedor'] ?? ''));
+
+                if ($tipoCotizacion === 'Full') {
+                    $cotizacion = Cotizaciones::where('referencia_full', $referenciaFull)
+                        ->where('jerarquia', $contenedor['jerarquia'] ?? 'Principal')
+                        ->firstOrFail();
+                    $cotId = $cotizacion->id;
+                } else {
+                    $cotId = $id;
+                    $cotizacion = Cotizaciones::findOrFail($cotId);
+                }
+
+                $contenedorExistente = DocumCotizacion::where('num_contenedor', $numContenedor)
+                    ->where('id_cotizacion', '!=', $cotId)
+                    ->first();
+
+                if ($contenedorExistente) {
+                    throw new \DomainException("Contenedor {$numContenedor} creado previamente. El contenedor ya existe en la empresa.");
+                }
+
+                $datosPeso = $this->validarYCalcularPesoSobrepeso(
+                    $contenedor['peso_contenedor'] ?? null,
+                    $pesoReglamentarioRaw
+                );
+
+                $sobrepesoTotalViaje += (float) $datosPeso['sobrepeso'];
+
+                $contenedoresPreparados[] = [
+                    'cotId' => $cotId,
+                    'cotizacion' => $cotizacion,
+                    'contenedor' => $contenedor,
+                    'numContenedor' => $numContenedor,
+                    'datosPeso' => $datosPeso,
+                ];
+            }
+
+            $totalSobrepesoViaje = round($sobrepesoTotalViaje * $precioSobrePeso, 2);
+            $totalCotizacion = round(
+                $precioViaje
+                + $burreo
+                + $maniobra
+                + $estadia
+                + $otro
+                + $totalSobrepesoViaje
+                + $iva
+                - $retencion,
+                2
+            );
+
+            $tieneDatosProveedor = array_key_exists('precio_proveedor', $data)
+                || array_key_exists('total_proveedor', $data);
+
+            $cotizacionesActualizadas = [];
+
+            foreach ($contenedoresPreparados as $item) {
+                $cotId = $item['cotId'];
+                $cotizaciones = $item['cotizacion'];
+                $contenedor = $item['contenedor'];
+                $numContenedor = $item['numContenedor'];
+                $datosPeso = $item['datosPeso'];
+
+                $docCotizaciones = DocumCotizacion::where('id_cotizacion', '=', $cotId)->first();
+                if ($docCotizaciones) {
+                    $docCotizaciones->num_contenedor = $numContenedor;
+                    if (array_key_exists('terminal', $contenedor)) {
+                        $docCotizaciones->terminal = $contenedor['terminal'];
+                    }
+                    if (array_key_exists('num_autorizacion', $contenedor)) {
+                        $docCotizaciones->num_autorizacion = $contenedor['num_autorizacion'];
+                    }
+                    if (array_key_exists('num_boleta_liberacion', $contenedor)) {
+                        $docCotizaciones->num_boleta_liberacion = $contenedor['num_boleta_liberacion'] ?? '';
+                    }
+                    if (array_key_exists('num_doda', $contenedor)) {
+                        $docCotizaciones->num_doda = $contenedor['num_doda'];
+                    }
+                    if (array_key_exists('num_carta_porte', $contenedor)) {
+                        $docCotizaciones->num_carta_porte = $contenedor['num_carta_porte'];
+                    }
+                    if (array_key_exists('fecha_boleta_vacio', $contenedor)) {
+                        $docCotizaciones->fecha_boleta_vacio = $contenedor['fecha_boleta_vacio'];
+                    }
+                    if (array_key_exists('ccp', $contenedor)) {
+                        $docCotizaciones->ccp = $contenedor['ccp'];
+                    }
+                    if (array_key_exists('cima', $contenedor)) {
+                        $docCotizaciones->cima = $contenedor['cima'];
+                    }
+                    $docCotizaciones->save();
+                }
+
+                $verificarCobroAnterior = $cotizaciones->restante;
+
+                $cotizaciones->id_cliente = $data['id_cliente'] ?? $cotizaciones->id_cliente;
+                $cotizaciones->id_subcliente = $data['id_subcliente'] ?? $cotizaciones->id_subcliente;
+                $cotizaciones->origen = $data['origen'] ?? $cotizaciones->origen;
+                $cotizaciones->destino = $data['destino'] ?? $cotizaciones->destino;
+                if (array_key_exists('direccion_entrega', $contenedor)) {
+                    $cotizaciones->direccion_entrega = $contenedor['direccion_entrega'];
+                }
+                $cotizaciones->uso_recinto = (($data['text_recinto'] ?? null) === 'recinto-si') ? 1 : 0;
+                if (array_key_exists('direccion_recinto', $data)) {
+                    $cotizaciones->direccion_recinto = $data['direccion_recinto'];
+                }
+
+                if (array_key_exists('fecha_modulacion', $contenedor)) {
+                    $cotizaciones->fecha_modulacion = $contenedor['fecha_modulacion'];
+                }
+                if (array_key_exists('fecha_entrega', $contenedor)) {
+                    $cotizaciones->fecha_entrega = $contenedor['fecha_entrega'];
+                }
+                if (array_key_exists('tamano', $contenedor)) {
+                    $cotizaciones->tamano = $contenedor['tamano'];
+                }
+
+                $cotizaciones->peso_contenedor = $datosPeso['peso_contenedor'];
+                $cotizaciones->peso_reglamentario = $datosPeso['peso_reglamentario'];
+                $cotizaciones->sobrepeso = $datosPeso['sobrepeso'];
+
+                if (array_key_exists('bloque', $contenedor)) {
+                    $cotizaciones->bloque = $contenedor['bloque'];
+                }
+                if (array_key_exists('bloque_hora_i', $contenedor)) {
+                    $cotizaciones->bloque_hora_i = $contenedor['bloque_hora_i'];
+                }
+                if (array_key_exists('bloque_hora_f', $contenedor)) {
+                    $cotizaciones->bloque_hora_f = $contenedor['bloque_hora_f'];
+                }
+                if (array_key_exists('fecha_eir', $contenedor)) {
+                    $cotizaciones->fecha_eir = $contenedor['fecha_eir'];
+                }
+
+                $cotizaciones->precio_viaje = $precioViaje;
+                $cotizaciones->maniobra = $maniobra;
+                $cotizaciones->otro = $otro;
+                $cotizaciones->iva = $iva;
+                $cotizaciones->retencion = $retencion;
+                $cotizaciones->burreo = $burreo;
+                $cotizaciones->estadia = $estadia;
+                $cotizaciones->base_factura = $baseFactura;
+                $cotizaciones->base_taref = $baseTaref;
+                $cotizaciones->precio_sobre_peso = $precioSobrePeso;
+                $cotizaciones->precio_tonelada = round(((float) $datosPeso['sobrepeso']) * $precioSobrePeso, 2);
+                $cotizaciones->total = $totalCotizacion;
+
+                $cotizaciones->latitud = $data['latitud'] ?? $cotizaciones->latitud;
+                $cotizaciones->longitud = $data['longitud'] ?? $cotizaciones->longitud;
+                $cotizaciones->direccion_mapa = $data['direccion_mapa'] ?? $cotizaciones->direccion_mapa;
+                $cotizaciones->retencion_automatica = $retencionAutomatica;
+
+                if (array_key_exists('observaciones_edo_cuenta', $data)) {
+                    $cotizaciones->observaciones_edo_cuenta = $data['observaciones_edo_cuenta'];
+                }
+
+                $cobrado = (float) $cotizaciones->cobros()->sum('monto');
+                $cotizaciones->restante = round($totalCotizacion - $cobrado, 2);
+                $cotizaciones->motivo_demora = $verificarCobroAnterior;
+
+                // Solo actualizar costos de proveedor si el viaje tiene proveedor asignado y llegaron datos del tab Proveedor
+                if ($docCotizaciones && $tieneDatosProveedor) {
+                    $asignacion = Asignaciones::where('id_contenedor', $docCotizaciones->id)->first();
+                    if (!is_null($asignacion) && !is_null($asignacion->id_proveedor)) {
+                        $pagado = (float) $cotizaciones->pagos()->sum('monto');
+                        $totalPagadoPro = $costosService->limpiarMonto($data['total_proveedor'] ?? 0);
+
+                        $cotizaciones->prove_restante = round($totalPagadoPro - $pagado, 2);
+
+                        $asignacion->precio = $costosService->limpiarMonto($data['precio_proveedor'] ?? 0);
+                        $asignacion->burreo = $costosService->limpiarMonto($data['burreo_proveedor'] ?? 0);
+                        $asignacion->maniobra = $costosService->limpiarMonto($data['maniobra_proveedor'] ?? 0);
+                        $asignacion->estadia = $costosService->limpiarMonto($data['estadia_proveedor'] ?? 0);
+                        $asignacion->otro = $costosService->limpiarMonto($data['otro_proveedor'] ?? 0);
+                        $asignacion->sobrepeso_proveedor = $costosService->limpiarMonto($data['sobrepeso_proveedor'] ?? 0);
+                        $asignacion->total_tonelada = $costosService->limpiarMonto($data['total_tonelada'] ?? 0);
+                        $asignacion->base1_proveedor = $costosService->limpiarMonto($data['base1_proveedor'] ?? 0);
+                        $asignacion->base2_proveedor = $costosService->limpiarMonto($data['base2_proveedor'] ?? 0);
+                        $asignacion->iva = $costosService->limpiarMonto($data['iva_proveedor'] ?? 0);
+                        $asignacion->retencion = $costosService->limpiarMonto($data['retencion_proveedor'] ?? 0);
+                        $asignacion->total_proveedor = $totalPagadoPro;
+
+                        if (!empty($data['id_proveedor'])) {
+                            $asignacion->id_proveedor = $data['id_proveedor'];
+                        }
+
+                        $asignacion->save();
+                    }
+                }
+
+                if (!empty($data['id_proveedor'])) {
+                    $cotizaciones->id_proveedor = $data['id_proveedor'];
+                }
+
+                $cotizaciones->save();
+
+                $viaje->cotizaciones()->syncWithoutDetaching([$cotizaciones->id]);
+                $cotizacionesActualizadas[] = $cotizaciones;
+            }
+
+            // Sincronizar viajes_costos (disparando AuditObserver con num_contenedor en referencia)
+            $costosService->syncDesdeRequest($viaje, [
+                'precio_viaje' => $precioViaje,
+                'maniobra' => $maniobra,
+                'otro' => $otro,
+                'iva' => $iva,
+                'retencion' => $retencion,
+                'burreo' => $burreo,
+                'estadia' => $estadia,
+                'base_factura' => $baseFactura,
+                'base_taref' => $baseTaref,
+                'precio_sobre_peso' => $precioSobrePeso,
+                'sobrePeso' => $sobrepesoTotalViaje,
+            ]);
+
+            // Contabilizar provisión contable automática del viaje (CxC vs Ingresos por fletes)
+            try {
+                if ($tipoCotizacion === 'Full' && !empty($referenciaFull)) {
+                    $cotizacionesFull = Cotizaciones::where('referencia_full', $referenciaFull)->get();
+                    foreach ($cotizacionesFull as $cotFull) {
+                        $this->contabilizarProvisionViaje($cotFull);
+                    }
+                } else {
+                    $cotizacionSingle = $cotizacionesActualizadas[0] ?? Cotizaciones::find($id);
+                    if ($cotizacionSingle) {
+                        $this->contabilizarProvisionViaje($cotizacionSingle);
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning("No se pudo generar póliza contable para cotización #{$id}: " . $e->getMessage());
+            }
+
+            return [
+                'Titulo' => 'Datos actualizados correctamente',
+                'Mensaje' => 'Los datos del viaje se han actualizado correctamente',
+                'TMensaje' => 'success',
+            ];
         });
     }
 }
