@@ -4,7 +4,6 @@ namespace App\Observers;
 
 use App\Models\ActivityLog;
 use Illuminate\Database\Eloquent\Model;
-use App\Services\AuditoriaCifrado;
 use App\Traits\AuditoriaDataExtractor;
 
 class AuditObserver
@@ -65,16 +64,6 @@ class AuditObserver
 
     protected function log($action, Model $model, $old, $new)
     {
-        //         $requestData = request()?->except([
-        //     '_token',
-        //     'password',
-        //     'password_confirmation'
-        // ]) ?? [];
-
-        $requestData = collect(request()->all())
-    ->except($this->exclude)
-       ->toArray() ?? [];
-
         $referencia =  AuditoriaDataExtractor::extract($model, $old, $new);
 
         //dd($referencia);
@@ -103,7 +92,7 @@ class AuditObserver
             'user_id'    => auth()->id(),
             'ip'         => request()->ip(),
             'user_agent' => request()->userAgent(),
-            'request_payload' => AuditoriaCifrado::encrypt($requestData),
+            'request_payload' => null,
              'campos_modificados' => !empty($cambios)
         ? json_encode(array_keys($cambios))
         : null,
