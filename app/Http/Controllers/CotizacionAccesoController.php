@@ -19,6 +19,14 @@ class CotizacionAccesoController extends Controller
         $documCotizacion = DocumCotizacion::with('cotizacion')->findorfail($documento_id);
 
         $cotizacion = $documCotizacion->cotizacion;
+        if (
+            auth()->check()
+            && (int) auth()->user()->id_cliente > 0
+            && (int) auth()->user()->es_admin !== 1
+            && (!$cotizacion || (int) $cotizacion->id_cliente !== (int) auth()->user()->id_cliente)
+        ) {
+            abort(403, 'No autorizado para generar acceso a documentos de otro cliente.');
+        }
         $isForaneoOrLocalToForaneo = $cotizacion && ($cotizacion->tipo_viaje_seleccion === 'foraneo' || $cotizacion->tipo_viaje_seleccion === 'local_to_foraneo');
         
         if ($isForaneoOrLocalToForaneo) {
