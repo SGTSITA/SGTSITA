@@ -182,7 +182,7 @@ public function obtenerUbicacionByImei(Request $request, UbicacionService $ubica
                 'equipos.modelo',
                 'equipos.placas',
                 'equipos.usar_config_global',
-                'gps_company.url_conexion as tipoGps',
+                DB::raw("COALESCE(NULLIF(gps_company.identifier, ''), gps_company.url_conexion) as tipoGps"),
                 'gps_company.id as gps_company_id',
                 'eq_chasis.imei as imei_chasis',
                 'eq_chasis.id_equipo as id_equipo_chasis',
@@ -265,7 +265,7 @@ public function obtenerUbicacionByImei(Request $request, UbicacionService $ubica
                   'equipos.imei',
                   'equipos.id_equipo',
                   'equipos.placas',
-                  'gps_company.url_conexion as tipoGps',
+                  DB::raw("COALESCE(NULLIF(gps_company.identifier, ''), gps_company.url_conexion) as tipoGps"),
                   'equipos.id_empresa',
                   DB::raw("
                     COALESCE(proveedores.rfc,empresas.rfc )

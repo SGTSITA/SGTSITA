@@ -42,7 +42,7 @@ class cmdRastreoInterval extends Command
                 'asignaciones.fecha_inicio',
                 'asignaciones.fecha_fin',
                 'equipos.imei', 
-                'gps_company.url_conexion as tipoGps',
+                DB::raw("COALESCE(NULLIF(gps_company.identifier, ''), gps_company.url_conexion) as tipoGps"),
                 'eq_chasis.imei as imei_chasis',
                 DB::raw("CASE WHEN asignaciones.id_proveedor IS NULL THEN asignaciones.id_operador ELSE asignaciones.id_proveedor END as beneficiario_id"),
                 DB::raw("CASE WHEN asignaciones.id_proveedor IS NULL THEN 'Propio' ELSE 'Subcontratado' END as tipo_contrato")

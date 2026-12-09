@@ -366,7 +366,7 @@ class CoordenadasService
                 'eq.imei',
                 'eq.id_equipo',
                 'eq.placas',
-                'gps.url_conexion as tipoGps',
+                DB::raw("COALESCE(NULLIF(gps.identifier, ''), gps.url_conexion) as tipoGps"),
                 'gps.nombre as nombre_gps',
                 'gps.icono as icono_gps',
                 'a.id_contenedor',
@@ -376,14 +376,14 @@ class CoordenadasService
 
                 'eq_chasis.imei as imei_chasis',
                 'eq_chasis.id_equipo as id_equipo_chasis',
-                'gpsChasis.url_conexion as tipoGpsChasis',
+                DB::raw("COALESCE(NULLIF(gpsChasis.identifier, ''), gpsChasis.url_conexion) as tipoGpsChasis"),
                   'gpsChasis.nombre as nombre_gpschasis',
                 'eq_chasis.placas as placasChasis',
                 'gpsChasis.icono as icono_gpschasis',
 
                 'eq_chasis2.imei as imei_chasis2',
                 'eq_chasis2.id_equipo as id_equipo_chasis2',
-                'gpsChasis2.url_conexion as tipoGpsChasis2',
+                DB::raw("COALESCE(NULLIF(gpsChasis2.identifier, ''), gpsChasis2.url_conexion) as tipoGpsChasis2"),
                   'gpsChasis2.nombre as nombre_gpschasis2',
                 'eq_chasis2.placas as placasChasis2',
                 'gpsChasis2.icono as icono_gpschasis2',
@@ -606,10 +606,10 @@ class CoordenadasService
                 'docum_cotizacion.num_contenedor',
                 'equipos.imei',
                 'equipos.id_equipo',
-                'gps_company.url_conexion as tipoGps',
+                DB::raw("COALESCE(NULLIF(gps_company.identifier, ''), gps_company.url_conexion) as tipoGps"),
                 'conboys_contenedores.es_primero',
                 'eq_chasis.imei as imei_chasis',
-                'gps_companyChasis.url_conexion as tipoGpsChasis',
+                DB::raw("COALESCE(NULLIF(gps_companyChasis.identifier, ''), gps_companyChasis.url_conexion) as tipoGpsChasis"),
                 'eq_chasis.id_equipo as id_equipo_chasis'
             );
     }
@@ -678,7 +678,7 @@ class CoordenadasService
             'equipos.marca',
             'equipos.id_equipo',
             'equipos.placas',
-            'gps_company.url_conexion as tipoGps',
+            DB::raw("COALESCE(NULLIF(gps_company.identifier, ''), gps_company.url_conexion) as tipoGps"),
             'equipos.id_empresa',
             'equipos.user_id'
         )

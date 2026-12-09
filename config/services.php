@@ -85,7 +85,7 @@ return [
     ],
 
     'TelcelGps' => [
-        'url_base'     => env('TELCEL_GPS_URL', 'https://api.3dtracking.net/api/v1.0'),
+        'url_base'     => env('TELCEL_GPS_URL', 'https://apiv2.3dtracking.net'),
         'timeout'      => env('TELCEL_GPS_TIMEOUT', 15),
         'verify_ssl'   => env('TELCEL_GPS_VERIFY_SSL', true),
         'last_minutes' => env('TELCEL_GPS_LAST_MINUTES', 30),
