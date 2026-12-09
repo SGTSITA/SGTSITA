@@ -130,14 +130,17 @@ class CatBancoController extends Controller
         $empresaId = auth()->user()->id_empresa;
         $fecha_ini = $request->fecha_inicio;
         $fecha_fin = $request->fecha_fin;
+        $idEquipo = $request->filled('id_equipo') ? (int) $request->id_equipo : null;
 
-        $data = $this->bankService->obtenerDetalleCuenta($idcuenta, $empresaId, $fecha_ini, $fecha_fin);
+        $data = $this->bankService->obtenerDetalleCuenta($idcuenta, $empresaId, $fecha_ini, $fecha_fin, $idEquipo);
 
         return response()->json($data);
     }
 
     public function store_movimientos_cuentas(Request $request, Bancos $cuenta): JsonResponse
     {
+        $esEmpresaGlobal = (bool) (optional(auth()->user()?->Empresa)->requiere_unidad_gasto ?? false);
+
         $request->validate([
             'tipo' => ['required', 'in:abono,cargo'],
             'concepto' => ['required', 'string'],
@@ -146,7 +149,23 @@ class CatBancoController extends Controller
             'referencia' => ['nullable', 'string'],
             'origen' => 'required|in:manual,banco,ajuste,importacion',
             'tipo_concepto' => 'nullable|in:operativo,interes,traspaso,comision',
+            'id_equipo' => $esEmpresaGlobal
+                ? ['required', 'integer', 'exists:equipos,id']
+                : ['nullable', 'integer', 'exists:equipos,id'],
         ]);
+
+        $idEquipo = $request->filled('id_equipo') ? (int) $request->id_equipo : null;
+        $detalles = null;
+        if ($idEquipo) {
+            $equipo = \App\Models\Equipo::find($idEquipo);
+            if ($equipo) {
+                $detalles = [[
+                    'id_equipo' => (int) $equipo->id,
+                    'unidad' => trim(($equipo->id_equipo ?: $equipo->placas) . ($equipo->marca ? ' (' . $equipo->marca . ')' : '')),
+                    'monto' => (float) $request->monto,
+                ]];
+            }
+        }
 
         $mov = $this->bankService->registrarMovimiento([
             'cuenta_bancaria_id' => $cuenta->id,
@@ -157,6 +176,8 @@ class CatBancoController extends Controller
             'referencia' => $request->referencia,
             'origen' => $request->origen,
             'tipo_concepto' => $request->tipo_concepto ?? 'operativo',
+            'id_equipo' => $idEquipo,
+            'detalles' => $detalles,
         ]);
 
         return response()->json([
@@ -188,10 +209,12 @@ class CatBancoController extends Controller
             'formato' => 'required|in:pdf,excel',
             'fecha_inicio' => 'nullable|date',
             'fecha_fin' => 'nullable|date',
+            'id_equipo' => 'nullable|integer',
         ]);
 
         $empresaId = auth()->user()->id_empresa;
-        $data = $this->bankService->obtenerDetalleCuenta($request->cuenta_id, $empresaId, $request->fecha_inicio, $request->fecha_fin);
+        $idEquipo = $request->filled('id_equipo') ? (int) $request->id_equipo : null;
+        $data = $this->bankService->obtenerDetalleCuenta($request->cuenta_id, $empresaId, $request->fecha_inicio, $request->fecha_fin, $idEquipo);
 
         if ($request->formato === 'excel') {
             return Excel::download(

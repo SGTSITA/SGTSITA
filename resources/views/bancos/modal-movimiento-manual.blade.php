@@ -73,6 +73,23 @@
                             </select>
                         </div>
 
+                        @if (!empty($esEmpresaGlobal))
+                            <div class="col-md-12">
+                                <label class="form-label fw-bold">
+                                    Unidad / Tractocamión <span class="text-danger">*</span>
+                                </label>
+                                <select name="id_equipo" id="selectEquipoMovimientoManual" class="form-control" required>
+                                    <option value="">-- Seleccione una unidad --</option>
+                                    @foreach ($equipos ?? [] as $eq)
+                                        <option value="{{ $eq->id }}">
+                                            {{ $eq->id_equipo ?: $eq->placas }}
+                                            {{ $eq->marca ? '(' . $eq->marca . ')' : '' }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        @endif
+
                         <div class="col-12 d-none" id="alertInfoInteres">
                             <div class="alert alert-info py-2 px-3 mb-0 d-flex align-items-center gap-2" style="font-size: 13px;">
                                 <i class="fa fa-info-circle text-info fs-5"></i>
