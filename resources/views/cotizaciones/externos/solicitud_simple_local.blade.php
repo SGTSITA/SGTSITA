@@ -232,19 +232,12 @@
         let COTIZACION_URL = "{{ route('store.cotizacioneslocal') }}";
 
         @if ($action == 'editar')
-            window.currentNumContenedor = '{{ $cotizacion->DocCotizacion->num_contenedor }}';
+            window.currentNumContenedor = '{{ trim((string) ($cotizacion->DocCotizacion->num_contenedor ?? '')) }}';
             window.currentCotizacionId = '{{ $cotizacion->id }}';
-            localStorage.setItem('numContenedor', '{{ $cotizacion->DocCotizacion->num_contenedor }}');
-            localStorage.setItem('cotizacionId', '{{ $cotizacion->id }}');
         @else
             window.currentNumContenedor = null;
             window.currentCotizacionId = null;
-            if (localStorage.getItem('cotizacionId')) {
-                localStorage.removeItem('cotizacionId');
-            }
         @endif
-    </script>
-
     </script>
     <script
         src="{{ asset('js/sgt/cotizaciones/cotizaciones-local.js') }}?v={{ filemtime(public_path('js/sgt/cotizaciones/cotizaciones-local.js')) }}">
@@ -262,7 +255,7 @@
     <script src="{{ asset('js/sgt/common/tagify.js') }}?v={{ filemtime(public_path('js/sgt/common/tagify.js')) }}">
     </script>
     <script
-        src="{{ asset('assets/metronic/fileuploader/cotizacion-cliente-externo-local.js') }}?v={{ filemtime(public_path('js/sgt/cotizaciones/cotizaciones-local.js')) }}">
+        src="{{ asset('assets/metronic/fileuploader/cotizacion-cliente-externo-local.js') }}?v={{ filemtime(public_path('assets/metronic/fileuploader/cotizacion-cliente-externo-local.js')) }}">
     </script>
     <script
         src="{{ asset('js/sgt/cotizaciones/externos.js') }}?v={{ filemtime(public_path('js/sgt/cotizaciones/externos.js')) }}">
@@ -279,16 +272,10 @@
                 localStorage.setItem('uuid', genericUUID);
             }
             @if ($action == 'editar')
-
-
-                initFileUploader()
-
-
-
-                setTimeout(() => {
-                    document.getElementById('fileUploaderContainer').classList.remove('d-none')
-                    document.getElementById('noticeFileUploader').classList.add('d-none')
-                }, 3800);
+                Promise.resolve(initFileUploader()).finally(() => {
+                    document.getElementById('fileUploaderContainer')?.classList.remove('d-none');
+                    document.getElementById('noticeFileUploader')?.classList.add('d-none');
+                });
             @endif
 
 
