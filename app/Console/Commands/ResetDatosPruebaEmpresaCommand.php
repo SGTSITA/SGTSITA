@@ -363,6 +363,20 @@ class ResetDatosPruebaEmpresaCommand extends Command
                     }
 
                     DB::table('estado_cuenta_cotizaciones')->whereIn('cotizacion_id', $cotizacionIds)->delete();
+
+                    // Eliminar tablas hijas con FK hacia cotizaciones
+                    $tablasHijasCot = [
+                        'bitacora_cotizaciones_estatus' => 'cotizaciones_id',
+                        'coordenadas'                   => 'id_cotizacion',
+                        'gastos_extras'                 => 'id_cotizacion',
+                        'banco_dinero_operadores'       => 'id_cotizacion',
+                        'planeacion'                    => 'id_cotizacion',
+                    ];
+                    foreach ($tablasHijasCot as $tabla => $columna) {
+                        if (\Illuminate\Support\Facades\Schema::hasTable($tabla)) {
+                            DB::table($tabla)->whereIn($columna, $cotizacionIds)->delete();
+                        }
+                    }
                 }
 
                 $estadoCuentaIds = DB::table('estado_cuenta')->where('id_empresa', $empresaId)->pluck('id')->toArray();
