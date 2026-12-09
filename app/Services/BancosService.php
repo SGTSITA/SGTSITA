@@ -64,11 +64,8 @@ class BancosService
     }
 
 
-    public function obtenerDetalleCuenta($cuentaId, $empresaId, $fechaInicio = null, $fechaFin = null)
+    public function obtenerDetalleCuenta($cuentaId, $empresaId, $fechaInicio = null, $fechaFin = null, ?int $idEquipo = null)
     {
-
-
-
         $cuenta = Bancos::with('catBanco')->where('id', $cuentaId)
             ->where('id_empresa', $empresaId)
             ->where('estado', 1)
@@ -78,14 +75,14 @@ class BancosService
           ->where('estado', 1)
           ->get();
 
-
         $resultado = $this->getsaldoActualFecha(
             $cuenta,
             $fechaInicio,
-            $fechaFin
+            $fechaFin,
+            $idEquipo
         );
 
-        $movimientos =  $resultado["movimientos"];
+        $movimientos = $this->enriquecerDetallesConUnidades($resultado['movimientos'], $empresaId);
 
         $conteoDepositos = $movimientos->where('tipo', 'abono')->count();
         $totalDepositos  = $movimientos->where('tipo', 'abono')->sum('monto');
@@ -93,7 +90,7 @@ class BancosService
         $conteoCargos = $movimientos->where('tipo', 'cargo')->count();
         $totalCargos  = $movimientos->where('tipo', 'cargo')->sum('monto');
 
-        $esEmpresaGlobal = (bool) (optional(\App\Models\Empresas::find($empresaId))->requiere_unidad_gasto ?? false);
+        $esEmpresaGlobal = (bool) (\App\Models\Empresas::find($empresaId)?->requiere_unidad_gasto ?? false);
         $equipos = $esEmpresaGlobal
             ? Equipo::where('id_empresa', $empresaId)
                 ->where('tipo', 'Tractos / Camiones')
@@ -103,7 +100,7 @@ class BancosService
 
         return [
             'cuenta' => $cuenta,
-            'movimientos' => $resultado['movimientos'],
+            'movimientos' => $movimientos,
             'saldoAnterior' => $resultado['saldoAnterior'],
             'saldoActual' => $resultado['saldoActual'],
             'conteo_depositos' => $conteoDepositos,
@@ -115,22 +112,24 @@ class BancosService
             'esEmpresaGlobal' => $esEmpresaGlobal,
         ];
     }
-    public function getsaldoActualFecha($cuenta, $fecha_ini, $fecha_fin)
-    {
-        $saldo = (float) $cuenta->inicial_saldo;
 
+    public function getsaldoActualFecha($cuenta, $fecha_ini, $fecha_fin, ?int $idEquipo = null)
+    {
+        $saldo = $idEquipo ? 0.0 : (float) $cuenta->inicial_saldo;
 
         $fecha_ini = $this->parseFecha($fecha_ini);
         $fecha_fin = $this->parseFecha($fecha_fin);
 
-        // dd($fecha_ini, $fecha_fin);
         if ($fecha_ini) {
-            $previos = $cuenta->movimientos()
+            $previosQuery = $cuenta->movimientos()
                 ->where('fecha_movimiento', '<', $fecha_ini)
-                ->orderBy('fecha_movimiento')
-                ->get();
+                ->orderBy('fecha_movimiento');
 
-            foreach ($previos as $mov) {
+            if ($idEquipo) {
+                $previosQuery->deUnidad($idEquipo);
+            }
+
+            foreach ($previosQuery->get() as $mov) {
                 $saldo = $this->aplicarMovimiento($saldo, $mov);
             }
         }
@@ -140,6 +139,9 @@ class BancosService
             ->orderBy('fecha_movimiento')
             ->orderBy('created_at');
 
+        if ($idEquipo) {
+            $query->deUnidad($idEquipo);
+        }
 
         if ($fecha_ini && $fecha_fin) {
             $query->whereBetween('fecha_movimiento', [$fecha_ini, $fecha_fin]);
@@ -156,10 +158,136 @@ class BancosService
         return [
             'movimientos' => $movimientos,
             'saldoAnterior' => $saldoAnterior,
-            'saldoActual' => $saldo
+            'saldoActual' => $saldo,
         ];
+    }
 
+    /**
+     * Enriquece los ítems de detalles (ej. cobros de contenedores) con id_equipo y unidad asignada.
+     */
+    public function enriquecerDetallesConUnidades($movimientos, ?int $empresaId = null)
+    {
+        $contenedoresBuscar = [];
 
+        foreach ($movimientos as $mov) {
+            $detalles = $mov->detalles;
+            if (!is_array($detalles)) {
+                continue;
+            }
+            foreach ($detalles as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                if (empty($item['unidad']) && !empty($item['num_contenedor'])) {
+                    $primero = trim(explode('/', (string) $item['num_contenedor'])[0]);
+                    if ($primero !== '') {
+                        $contenedoresBuscar[$primero] = true;
+                    }
+                }
+            }
+        }
+
+        if (empty($contenedoresBuscar)) {
+            return $movimientos;
+        }
+
+        $mapaUnidades = $this->resolverMapaUnidadesPorContenedor(array_keys($contenedoresBuscar), $empresaId);
+        if (empty($mapaUnidades)) {
+            return $movimientos;
+        }
+
+        foreach ($movimientos as $mov) {
+            $detalles = $mov->detalles;
+            if (!is_array($detalles)) {
+                continue;
+            }
+            $modificado = false;
+            foreach ($detalles as &$item) {
+                if (is_array($item) && empty($item['unidad']) && !empty($item['num_contenedor'])) {
+                    $primero = trim(explode('/', (string) $item['num_contenedor'])[0]);
+                    if (isset($mapaUnidades[$primero])) {
+                        $item['id_equipo'] = $mapaUnidades[$primero]['id_equipo'];
+                        $item['unidad'] = $mapaUnidades[$primero]['unidad'];
+                        $modificado = true;
+                    }
+                }
+            }
+            unset($item);
+            if ($modificado) {
+                $mov->detalles = $detalles;
+            }
+        }
+
+        return $movimientos;
+    }
+
+    /**
+     * Resuelve en lote (id_equipo, unidad) a partir de una lista de num_contenedor.
+     */
+    private function resolverMapaUnidadesPorContenedor(array $contenedores, ?int $empresaId = null): array
+    {
+        if (empty($contenedores)) {
+            return [];
+        }
+
+        $rows = DB::table('docum_cotizacion as dc')
+            ->join('asignaciones as a', 'a.id_contenedor', '=', 'dc.id')
+            ->join('equipos as e', 'e.id', '=', 'a.id_camion')
+            ->whereIn('dc.num_contenedor', $contenedores)
+            ->when($empresaId, function ($q) use ($empresaId) {
+                $q->where('dc.id_empresa', $empresaId);
+            })
+            ->select('dc.num_contenedor', 'e.id as id_equipo', 'e.id_equipo as eco', 'e.placas', 'e.marca')
+            ->get();
+
+        $mapa = [];
+        foreach ($rows as $row) {
+            $etiqueta = trim(($row->eco ?: $row->placas ?: ('Equipo #' . $row->id_equipo)) . ($row->marca ? ' (' . $row->marca . ')' : ''));
+            $mapa[$row->num_contenedor] = [
+                'id_equipo' => (int) $row->id_equipo,
+                'unidad' => $etiqueta,
+            ];
+        }
+
+        return $mapa;
+    }
+
+    /**
+     * Enriquece un arreglo plano de contenedores cobrados con id_equipo y unidad antes de guardar.
+     */
+    private function enriquecerItemsContenedoresConUnidad(array $items, ?int $empresaId = null): array
+    {
+        if (empty($items)) {
+            return $items;
+        }
+
+        $contenedores = [];
+        foreach ($items as $item) {
+            if (is_array($item) && !empty($item['num_contenedor'])) {
+                $primero = trim(explode('/', (string) $item['num_contenedor'])[0]);
+                if ($primero !== '') {
+                    $contenedores[$primero] = true;
+                }
+            }
+        }
+
+        $mapa = $this->resolverMapaUnidadesPorContenedor(array_keys($contenedores), $empresaId);
+        if (empty($mapa)) {
+            return $items;
+        }
+
+        foreach ($items as &$item) {
+            if (is_array($item) && !empty($item['num_contenedor'])) {
+                $primero = trim(explode('/', (string) $item['num_contenedor'])[0]);
+                if (isset($mapa[$primero])) {
+                    $item['id_equipo'] = $mapa[$primero]['id_equipo'];
+                    $item['unidad'] = $mapa[$primero]['unidad'];
+                }
+            }
+        }
+        unset($item);
+
+        return $items;
     }
     private function parseFecha($fecha)
     {
@@ -373,8 +501,9 @@ class BancosService
 
     public function procesarIngresosDesdeCobro($request, $resultado, $cobroPagoId)
     {
-        $contenedoresA = $resultado['contenedoresAbonos1'] ?? [];
-        $contenedoresB = $resultado['contenedoresAbonos2'] ?? [];
+        $empresaIdCobro = auth()->user()?->id_empresa;
+        $contenedoresA = $this->enriquecerItemsContenedoresConUnidad($resultado['contenedoresAbonos1'] ?? [], $empresaIdCobro);
+        $contenedoresB = $this->enriquecerItemsContenedoresConUnidad($resultado['contenedoresAbonos2'] ?? [], $empresaIdCobro);
 
         $cliente = \App\Models\Client::find($request->theClient);
 
