@@ -34,7 +34,11 @@ class AuditObserver
 
     public function updated(Model $model)
     {
-        $old = $model->getRelation('__old')?->toArray() ?? [];
+        $old = $model->relationLoaded('__old')
+            ? ($model->getRelation('__old')?->toArray() ?? [])
+            : [];
+        $model->unsetRelation('__old');
+
         $changes = $model->getChanges();
 
         $changesFiltrados = collect($changes)
