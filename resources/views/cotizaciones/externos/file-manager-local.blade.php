@@ -78,6 +78,7 @@
                             </div>
                         </th>
                         <th>Archivo</th>
+                        <th>Folio</th>
                         <th>Tipo</th>
                         <th>Tamaño</th>
                         <th>Fecha documento</th>
@@ -102,7 +103,7 @@
     <link href="{{ asset('assets/metronic/fileuploader/jquery.fileuploader-theme-dragdrop.css') }}" media="all"
         rel="stylesheet" />
     <script src="{{ asset('assets/metronic/fileuploader/jquery.fileuploader.min.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('assets/metronic/fileuploader/cotizacion-cliente-externo-local.js') }}" type="text/javascript">
+    <script src="{{ asset('assets/metronic/fileuploader/cotizacion-cliente-externo-local.js') }}?v={{ filemtime(public_path('assets/metronic/fileuploader/cotizacion-cliente-externo-local.js')) }}" type="text/javascript">
     </script>
     <script
         src="{{ asset('/assets/metronic/js/custom/apps/inbox/compose.js') }}?v={{ filemtime(public_path('/assets/metronic/js/custom/apps/inbox/compose.js')) }}">

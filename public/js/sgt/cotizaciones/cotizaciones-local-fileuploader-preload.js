@@ -75,8 +75,11 @@ function requiereFolioDocumento(key) {
 
 async function consultarArchivos(numContenedor) {
     try {
+        const cleanContenedor = String(numContenedor || "").trim();
+        if (!cleanContenedor) return [];
+
         const response = await fetch(
-            `/viajes/file-manager/get-file-list/${numContenedor}`,
+            `/viajes/file-manager/get-file-list/${encodeURIComponent(cleanContenedor)}?portal=cliente`,
             {
                 method: "GET",
             },
@@ -136,13 +139,25 @@ function initSingleFileUploader(config, preloadFile = null) {
 
     input.fileuploader({
         enableApi: true,
-        limit: 1,
+        limit: null,
 
-        addMore: false,
+        addMore: true,
 
         theme: "dragdrop",
 
         files: preloadFile ? [preloadFile] : null,
+
+        onSelect: function (item) {
+            const api = $.fileuploader.getInstance(input[0]);
+            if (api && typeof api.getFiles === "function") {
+                api.getFiles().forEach((existing) => {
+                    if (existing !== item) {
+                        api.remove(existing);
+                    }
+                });
+            }
+            marcarDocumentosPendientes();
+        },
 
         changeInput:
             '<div class="fileuploader-input">' +
@@ -178,11 +193,16 @@ function initSingleFileUploader(config, preloadFile = null) {
 |--------------------------------------------------------------------------
 */
 
-async function initFileUploader() {
-    const numContenedor =
+function obtenerNumContenedorLocal() {
+    return (
         window.currentNumContenedor ||
         document.getElementById("num_contenedor")?.value?.trim() ||
-        localStorage.getItem("numContenedor");
+        ""
+    ).trim();
+}
+
+async function initFileUploader() {
+    const numContenedor = obtenerNumContenedorLocal();
 
     let archivos = [];
 
@@ -210,7 +230,7 @@ async function initFileUploader() {
 }
 
 async function reinicializarFileUploader() {
-    const numContenedor = localStorage.getItem("numContenedor");
+    const numContenedor = obtenerNumContenedorLocal();
     const archivos = numContenedor ? await consultarArchivos(numContenedor) : [];
 
     Object.values(documentosConfig).forEach((config) => {
@@ -282,17 +302,13 @@ function marcarDocumentosPendientes() {
 
     $("#docsPendingAlert").removeClass("d-none");
 
-    $("#btnGuardarViaje").addClass("pulse pulse-warning");
-
-    $("#btnGuardarViaje").prepend(`
-        <span class="pulse-ring"></span>
-    `);
+    $("#solicitarservicio").addClass("pulse pulse-warning");
 }
 
 $("#numBoleta, #numDoda").on("input", function () {
     marcarDocumentosPendientes();
 });
-$("#BoletaLib, #Doda, #CCP").on("change", function () {
+$("#BoletaLib, #Doda, #BoletaPatio").on("change", function () {
     marcarDocumentosPendientes();
 });
 
@@ -308,7 +324,5 @@ function limpiarEstadoDocumentos() {
 
     $("#docsPendingAlert").addClass("d-none");
 
-    $("#btnGuardarViaje").removeClass("pulse pulse-warning");
-
-    $("#btnGuardarViaje .pulse-ring").remove();
+    $("#solicitarservicio").removeClass("pulse pulse-warning");
 }

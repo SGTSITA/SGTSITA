@@ -2681,13 +2681,16 @@ $this->CotizacionesService->procesarDocumento(
     ])
     ->where('d.num_contenedor', $r->numContenedor);
 
+        $numContenedorLimpio = trim((string) $r->numContenedor);
         $cotizacion = Cotizaciones::with('docCotizacion', 'Cliente')
             ->when($esCliente && (int) auth()->user()->es_admin !== 1, function ($q) {
                 $q->where('id_cliente', auth()->user()->id_cliente);
             })
-            ->whereHas('docCotizacion', function ($q) use ($r) {
-                $q->where('num_contenedor', $r->numContenedor);
+            ->whereHas('docCotizacion', function ($q) use ($numContenedorLimpio) {
+                $q->where('num_contenedor', $numContenedorLimpio)
+                  ->orWhereRaw('TRIM(num_contenedor) = ?', [$numContenedorLimpio]);
             })
+            ->orderByDesc('id')
             ->first();
 
         Log::channel('daily')->info('Búsqueda de cotización finalizada.', [
@@ -2890,47 +2893,51 @@ $this->CotizacionesService->procesarDocumento(
                 }
             }
 
-            if ($tipoViajecontenedor !== 'local') {
-                Log::channel('daily')->info('Maniobra adjuntar documentos foraneo', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
+            try {
+                if ($tipoViajecontenedor !== 'local') {
+                    Log::channel('daily')->info('Maniobra adjuntar documentos foraneo', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
 
-                // self::confirmarDocumentos($cotizacion->cotizacion_id); //parche temporal hasta verificar flujo del correo
-                if (Auth::User()->id_cliente != 0) {
-                    Log::channel('daily')->info('GenericNotificationEvent  ', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
-                    event(new \App\Events\GenericNotificationEvent([$cotizacion->cliente->correo], 'Se cargó '.$r->urlRepo.': '.$r->numContenedor, 'Hola, tu transportista cargó el documento "'.$r->urlRepo.'" del contenedor '.$r->numContenedor));
-                    Log::channel('daily')->info('GenericNotificationEvent  ok ', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
+                    if (Auth::User()->id_cliente != 0) {
+                        if (!empty($cotizacion->cliente?->correo)) {
+                            Log::channel('daily')->info('GenericNotificationEvent  ', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
+                            event(new \App\Events\GenericNotificationEvent([$cotizacion->cliente->correo], 'Se cargó '.$r->urlRepo.': '.$numContenedorLimpio, 'Hola, tu transportista cargó el documento "'.$r->urlRepo.'" del contenedor '.$numContenedorLimpio));
+                            Log::channel('daily')->info('GenericNotificationEvent  ok ', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
+                        }
 
-                    Log::channel('daily')->info('ConfirmarDocumentosEvent  ', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
-                    event(new \App\Events\ConfirmarDocumentosEvent($id_cot));
+                        Log::channel('daily')->info('ConfirmarDocumentosEvent  ', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
+                        event(new \App\Events\ConfirmarDocumentosEvent($id_cot));
 
-                    Log::channel('daily')->info('ConfirmarDocumentosEvent  ok ', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
+                        Log::channel('daily')->info('ConfirmarDocumentosEvent  ok ', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
+                    }
+
+                    if ($estatus != 'Documentos Faltantes' && Auth::User()->id_cliente != 0) {
+                        Log::channel('daily')->info('NotificaNuevoDocumentoEvent  ', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
+                        event(new \App\Events\NotificaNuevoDocumentoEvent($cotizacion, $r->urlRepo));
+                        Log::channel('daily')->info('NotificaNuevoDocumentoEvent  ok ', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
+                    }
+                } else {
+                    Log::channel('daily')->info('Maniobra local adjuntar documentos', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
+                    $this->CotizacionesService->confirmarDocumentosLocal((int) $id_cot);
                 }
 
-                if ($estatus != 'Documentos Faltantes' && Auth::User()->id_cliente != 0) {
-                    Log::channel('daily')->info('NotificaNuevoDocumentoEvent  ', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
-                    event(new \App\Events\NotificaNuevoDocumentoEvent($cotizacion, $r->urlRepo));
-                    Log::channel('daily')->info('NotificaNuevoDocumentoEvent  ok ', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
+                //enviar notificacio segun tipo de documento en base a reglas
+                if (!empty($update)) {
+                    $this->CotizacionesService->notificarDocumentoSubido(
+                        idDoc: (int) $idDocum,
+                        cotizacionId: (int) $id_cot,
+                        nombreArchivo: $item['name'],
+                        esCliente: (bool) $esCliente,
+                        folio: $r->folio ?? null,
+                        tipo: $r->urlRepo
+                    );
                 }
-
-            } else {
-                Log::channel('daily')->info('Maniobra local adjuntar documentos', ['cotizacion' => $id_cot, 'tipoViaje' => $tipoViajecontenedor]);
-                $this->CotizacionesService->confirmarDocumentosLocal((int) $id_cot);
-
+            } catch (\Throwable $e) {
+                Log::channel('daily')->warning('Documento guardado pero falló la notificación post-carga', [
+                    'cotizacion_id' => $id_cot,
+                    'urlRepo' => $r->urlRepo,
+                    'error' => $e->getMessage(),
+                ]);
             }
-
-
-            //enviar notificacio segun tipo de documento en base a reglas
-            if (!empty($update)) {
-                $this->CotizacionesService->notificarDocumentoSubido(
-                    idDoc: (int) $idDocum,
-                    cotizacionId: (int) $id_cot,
-                    nombreArchivo: $item['name'],
-                    esCliente: (bool) $esCliente,
-                    folio: $r->folio ?? null,
-                    tipo: $r->urlRepo
-                );
-            }
-
-            //final envio notificacion
 
         }
         return response()->json($upload);
@@ -3208,6 +3215,7 @@ $this->CotizacionesService->procesarDocumento(
                 'cotizacion_id' => $res['cotizacion_id'],
                 'docum_cotizacion_id' => $res['docum_cotizacion_id'],
                 'num_contenedor' => $res['num_contenedor'],
+                'warnings' => $res['warnings'] ?? [],
             ]);
         } catch (\InvalidArgumentException $e) {
             return response()->json([

@@ -4,7 +4,7 @@ let waPasswordGenerado = null;
 let waArchivosSeleccionados = [];
 
 let tagNumContenedor = document.querySelector("#numContenedor");
-let numContenedor = tagNumContenedor.textContent;
+let numContenedor = (tagNumContenedor?.textContent || "").trim();
 //const safeValue = encodeURIComponent(numContenedor); //agregue porq habia uno que traia // en el num de contenendor , validar en captura..
 
 let urlGetFiles = `/viajes/file-manager/get-file-list/${numContenedor}?portal=cliente`;
@@ -241,13 +241,19 @@ const modalWhatsApp2Element = document.querySelector("#modalWhatsapp");
 let modalWhatsApp2 = null;
 
 selectContenedores.addEventListener("change", (e) => {
-    localStorage.setItem("numContenedor", e.target.value);
+    window.currentNumContenedor = (e.target.value || "").trim();
+    if (typeof resetUploadConfig === "function") {
+        resetUploadConfig();
+    }
 });
 
 function goToUploadDocuments() {
     let titleFileUploader = document.querySelector("#titleFileUploader");
-    let contenedores = numContenedor.replace(/\s+/g, "*");
-    contenedores = contenedores.split("*");
+    let contenedores = numContenedor
+        .trim()
+        .replace(/\s+/g, "*")
+        .split("*")
+        .filter(Boolean);
 
     while (selectContenedores.options.length > 0) {
         selectContenedores.remove(0);
@@ -260,10 +266,14 @@ function goToUploadDocuments() {
         selectContenedores.appendChild(option);
     });
 
-    titleFileUploader.textContent = contenedores[0].toUpperCase();
-    localStorage.setItem("numContenedor", contenedores[0]);
+    const contenedorActivo = contenedores[0] || "";
+    titleFileUploader.textContent = contenedorActivo.toUpperCase();
+    window.currentNumContenedor = contenedorActivo;
+    if (typeof resetUploadConfig === "function") {
+        resetUploadConfig();
+    }
     const modalElement = document.getElementById("kt_modal_fileuploader");
-    const bootstrapModal = new bootstrap.Modal(modalElement);
+    const bootstrapModal = bootstrap.Modal.getOrCreateInstance(modalElement);
     bootstrapModal.show();
 
     //aki buscar folio de los cheked paso 1
@@ -755,7 +765,10 @@ function actualizarFolio(radioSeleccionado) {
 
     input.value = "";
 
-    if (radioSeleccionado.value === "CartaPorte") {
+    if (
+        radioSeleccionado.value === "CartaPorte" ||
+        radioSeleccionado.value === "BoletaPatio"
+    ) {
         container.classList.add("d-none");
         return;
     }
