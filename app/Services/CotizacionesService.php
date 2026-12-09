@@ -2589,7 +2589,7 @@ class CotizacionesService
             $principalesProcesadas = [];
             foreach ($cotizacionesActualizadas as $cotActualizada) {
                 try {
-                    $cotActualizada->refresh();
+                    $cotActualizada = Cotizaciones::find($cotActualizada->id) ?? $cotActualizada;
 
                     if (!empty($cotActualizada->referencia_full)) {
                         $cotPrincipal = ($cotActualizada->jerarquia === 'Principal')
@@ -2599,7 +2599,7 @@ class CotizacionesService
                                 ->first();
 
                         if ($cotPrincipal && !in_array($cotPrincipal->id, $principalesProcesadas)) {
-                            $cotPrincipal->refresh();
+                            $cotPrincipal = Cotizaciones::find($cotPrincipal->id) ?? $cotPrincipal;
                             $this->contabilizarProvisionViaje($cotPrincipal);
                             $principalesProcesadas[] = $cotPrincipal->id;
                         } elseif (!$cotPrincipal) {

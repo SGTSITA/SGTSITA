@@ -52,6 +52,7 @@
                 <thead>
                     <tr style="background-color: #f0f0f0">
                         <th>Núm Contenedor</th>
+                        <th>Peso Contenedor</th>
                         <th>Cliente</th>
                         <th>Precio Viaje</th>
                         <th>Pago Operación</th>
@@ -67,6 +68,7 @@
                     @foreach ($cotizaciones as $cotizacion)
                         <tr>
                             <td>{{ $cotizacion['numContenedor'] }}</td>
+                            <td>{{ number_format(floatval($cotizacion['pesoContenedor'] ?? 0), 2) }}</td>
                             <td>{{ $cotizacion['cliente'] }}</td>
                             <td>{{ number_format(floatval($cotizacion['precioViaje'] ?? 0), 2) }}</td>
                             <td>{{ number_format(floatval($cotizacion['pagoOperacion'] ?? 0), 2) }}</td>
@@ -112,13 +114,14 @@
                 <table style="width: 100%; border-collapse: collapse; margin-bottom: 5px;" border="1">
                     <thead>
                         <tr>
-                            <th colspan="10" style="background-color: #2c3e50; color: #ffffff; text-align: left; font-weight: bold;">
+                            <th colspan="11" style="background-color: #2c3e50; color: #ffffff; text-align: left; font-weight: bold;">
                                 🚛 UNIDAD / TRACTOCAMIÓN: {{ $unidadTexto }} ({{ count($itemsUnidad) }} viajes | {{ count($gastosUnidadItem) }} otros gastos)
                             </th>
                         </tr>
                         @if (count($itemsUnidad) > 0)
                             <tr style="background-color: #f0f0f0">
                                 <th>Núm Contenedor</th>
+                                <th>Peso Contenedor</th>
                                 <th>Cliente</th>
                                 <th>Precio Viaje</th>
                                 <th>Pago Operación</th>
@@ -135,6 +138,7 @@
                         @foreach ($itemsUnidad as $cotizacion)
                             <tr>
                                 <td>{{ $cotizacion['numContenedor'] }}</td>
+                                <td>{{ number_format(floatval($cotizacion['pesoContenedor'] ?? 0), 2) }}</td>
                                 <td>{{ $cotizacion['cliente'] }}</td>
                                 <td>{{ number_format(floatval($cotizacion['precioViaje'] ?? 0), 2) }}</td>
                                 <td>{{ number_format(floatval($cotizacion['pagoOperacion'] ?? 0), 2) }}</td>
@@ -152,7 +156,7 @@
                     <tfoot>
                         @if (count($itemsUnidad) > 0)
                             <tr style="background-color: #e9ecef; font-weight: bold;">
-                                <td colspan="2">SUBTOTAL VIAJES UNIDAD ({{ $unidadTexto }})</td>
+                                <td colspan="3">SUBTOTAL VIAJES UNIDAD ({{ $unidadTexto }})</td>
                                 <td>{{ number_format(floatval(collect($itemsUnidad)->sum('precioViaje')), 2) }}</td>
                                 <td>{{ number_format(floatval(collect($itemsUnidad)->sum('pagoOperacion')), 2) }}</td>
                                 <td>{{ number_format(floatval(collect($itemsUnidad)->sum('gastosExtra')), 2) }}</td>
@@ -203,7 +207,7 @@
                 {{-- RESUMEN UNIDAD --}}
                 <table style="width: 100%; border-collapse: collapse; margin-bottom: 15px;" border="1">
                     <tr style="font-weight: bold; text-align: center; background-color: #fdfdfe;">
-                        <td colspan="3">Utilidad Bruta Unidad: ${{ number_format($brutoUnidad, 2) }}</td>
+                        <td colspan="4">Utilidad Bruta Unidad: ${{ number_format($brutoUnidad, 2) }}</td>
                         <td colspan="3">Otros Gastos Unidad: ${{ number_format($otrosGastosUnidad, 2) }}</td>
                         <td colspan="4" style="background-color: {{ $netoUnidad < 0 ? '#fff3cd' : '#e8f5e9' }};">
                             Utilidad Neta Unidad: ${{ number_format($netoUnidad, 2) }}
@@ -222,7 +226,7 @@
                 <table style="width: 100%; border-collapse: collapse; margin-bottom: 10px;" border="1">
                     <thead>
                         <tr>
-                            <th colspan="10" style="background-color: #e74c3c; color: #ffffff; text-align: left; font-weight: bold;">
+                            <th colspan="11" style="background-color: #e74c3c; color: #ffffff; text-align: left; font-weight: bold;">
                                 ⚠️ MOVIMIENTOS / GASTOS SIN UNIDAD ASIGNADA
                             </th>
                         </tr>
@@ -268,7 +272,7 @@
             <table style="width: 100%; border-collapse: collapse; margin-top: 10px;" border="1">
                 <tfoot>
                     <tr style="background-color: #344767; color: #ffffff; font-weight: bold;">
-                        <td colspan="4" style="color: #ffffff;">GRAN TOTAL CONSOLIDADO (TODAS LAS UNIDADES)</td>
+                        <td colspan="5" style="color: #ffffff;">GRAN TOTAL CONSOLIDADO (TODAS LAS UNIDADES)</td>
                         <td colspan="2" style="color: #ffffff;">Utilidad Bruta: ${{ number_format($granTotalBruto, 2) }}</td>
                         <td colspan="2" style="color: #ffffff;">Otros Gastos: ${{ number_format($granTotalGastos, 2) }}</td>
                         <td colspan="2" style="color: #ffffff;">Utilidad Neta: ${{ number_format($granTotalNeto, 2) }}</td>

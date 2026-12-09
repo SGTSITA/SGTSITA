@@ -1159,9 +1159,23 @@ class PolizaService
                 ];
             }
 
+            $idEquipoMov = null;
+            if (is_array($mov->detalles)) {
+                if (!empty($mov->detalles['id_equipo'])) {
+                    $idEquipoMov = (int) $mov->detalles['id_equipo'];
+                } else {
+                    foreach ($mov->detalles as $detItem) {
+                        if (is_array($detItem) && !empty($detItem['id_equipo'])) {
+                            $idEquipoMov = (int) $detItem['id_equipo'];
+                            break;
+                        }
+                    }
+                }
+            }
+
             $poliza = $this->crearPoliza([
                 'id_empresa'   => $idEmpresa,
-                'id_equipo'    => null,
+                'id_equipo'    => $idEquipoMov,
                 'tipo'         => $tipoPoliza,
                 'es_apertura'  => false,
                 'fecha'        => $fecha,

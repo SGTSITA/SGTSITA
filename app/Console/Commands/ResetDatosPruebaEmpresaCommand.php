@@ -40,6 +40,8 @@ class ResetDatosPruebaEmpresaCommand extends Command
      */
     protected $signature = 'empresa:reset-pruebas
                             {--empresa=28 : ID de la empresa a reiniciar (por defecto 28 - H00 Global)}
+                            {--cliente= : ID opcional de cliente (ej. 35) para incluir también sus cotizaciones/contenedores}
+                            {--limpiar-todo : Elimina por completo cotizaciones, contenedores, estados de cuenta, cobros, movimientos bancarios y pólizas, dejando todo en $0.00}
                             {--confirm : Omitir solicitud de confirmación interactiva}
                             {--dry-run : Solo simular e informar los registros encontrados sin eliminar}';
 
@@ -62,6 +64,8 @@ class ResetDatosPruebaEmpresaCommand extends Command
         $this->warn("================================================================================");
 
         $empresaId = (int) $this->option('empresa');
+        $clienteId = $this->option('cliente') ? (int) $this->option('cliente') : null;
+        $limpiarTodo = (bool) $this->option('limpiar-todo');
         $dryRun = (bool) $this->option('dry-run');
         $confirm = (bool) $this->option('confirm');
 
@@ -72,9 +76,20 @@ class ResetDatosPruebaEmpresaCommand extends Command
         }
 
         $this->info("Empresa seleccionada: [ID {$empresa->id}] {$empresa->nombre}");
+        if ($clienteId) {
+            $this->info("Cliente adicional incluido: ID {$clienteId}");
+        }
+        if ($limpiarTodo) {
+            $this->warn("Modo --limpiar-todo ACTIVO: se eliminarán también cotizaciones, contenedores, estados de cuenta, cobros, TODOS los movimientos bancarios y pólizas, dejando saldos en \$0.00.");
+        }
 
         // 1. Recolección de IDs de Cotizaciones, Contenedores y Asignaciones
-        $cotizaciones = Cotizaciones::where('id_empresa', $empresaId)->get();
+        $cotizaciones = Cotizaciones::where('id_empresa', $empresaId)
+            ->when($clienteId, function ($q) use ($clienteId) {
+                $q->orWhere('id_cliente', $clienteId)
+                  ->orWhere('empresa_local', $this->option('empresa'));
+            })
+            ->get();
         $cotizacionIds = $cotizaciones->pluck('id')->toArray();
 
         $documCotizaciones = DocumCotizacion::whereIn('id_cotizacion', $cotizacionIds)->get();
@@ -92,9 +107,11 @@ class ResetDatosPruebaEmpresaCommand extends Command
         $gastoIds = $gastos->pluck('id')->toArray();
 
         // 3. Recolección de Pólizas Contables
-        $polizas = Poliza::where('id_empresa', $empresaId)
-            ->where('es_apertura', false)
-            ->get();
+        $polizasQuery = Poliza::where('id_empresa', $empresaId);
+        if (!$limpiarTodo) {
+            $polizasQuery->where('es_apertura', false);
+        }
+        $polizas = $polizasQuery->get();
         $polizaIds = $polizas->pluck('id')->toArray();
 
         // 4. Recolección de Bancos y Operadores
@@ -230,7 +247,8 @@ class ResetDatosPruebaEmpresaCommand extends Command
             $bancosIds,
             $movimientosQueryBuilder,
             $prestamoIds,
-            $bancos
+            $bancos,
+            $limpiarTodo
         ) {
             // A. Reestablecer cotizaciones a estado Aprobada (no planeadas)
             if (!empty($cotizacionIds)) {
@@ -307,13 +325,84 @@ class ResetDatosPruebaEmpresaCommand extends Command
                 Poliza::whereIn('id', $polizaIds)->delete();
             }
 
-            // G. Eliminar movimientos bancarios operativos
+            // G. Eliminar movimientos bancarios operativos (o todos si --limpiar-todo)
             if (!empty($bancosIds)) {
-                $movimientosQueryBuilder()->delete();
+                if ($limpiarTodo) {
+                    CatBancoCuentasMovimientos::whereIn('cuenta_bancaria_id', $bancosIds)->delete();
+                } else {
+                    $movimientosQueryBuilder()->delete();
+                }
+            }
+
+            // G2. Limpieza total de cotizaciones, contenedores, estados de cuenta y cobros/pagos
+            if ($limpiarTodo) {
+                if (!empty($cotizacionIds)) {
+                    $viajeIds = DB::table('viajes_cotizacion')
+                        ->whereIn('cotizacion_id', $cotizacionIds)
+                        ->pluck('viaje_id')
+                        ->unique()
+                        ->values()
+                        ->toArray();
+
+                    if (!empty($viajeIds)) {
+                        DB::table('viajes_costos')->whereIn('viaje_id', $viajeIds)->delete();
+                        DB::table('viajes_cotizacion')->whereIn('viaje_id', $viajeIds)->delete();
+                        DB::table('viajes')->whereIn('id', $viajeIds)->delete();
+                    }
+
+                    $cobroPagoIds = DB::table('cobros_pagos_cotizaciones')
+                        ->whereIn('cotizacion_id', $cotizacionIds)
+                        ->pluck('cobro_pago_id')
+                        ->unique()
+                        ->values()
+                        ->toArray();
+
+                    DB::table('cobros_pagos_cotizaciones')->whereIn('cotizacion_id', $cotizacionIds)->delete();
+                    if (!empty($cobroPagoIds)) {
+                        DB::table('cobros_pagos')->whereIn('id', $cobroPagoIds)->delete();
+                    }
+
+                    DB::table('estado_cuenta_cotizaciones')->whereIn('cotizacion_id', $cotizacionIds)->delete();
+
+                    // Eliminar tablas hijas con FK hacia cotizaciones
+                    $tablasHijasCot = [
+                        'bitacora_cotizaciones_estatus' => 'cotizaciones_id',
+                        'coordenadas'                   => 'id_cotizacion',
+                        'gastos_extras'                 => 'id_cotizacion',
+                        'banco_dinero_operadores'       => 'id_cotizacion',
+                        'planeacion'                    => 'id_cotizacion',
+                    ];
+                    foreach ($tablasHijasCot as $tabla => $columna) {
+                        if (\Illuminate\Support\Facades\Schema::hasTable($tabla)) {
+                            DB::table($tabla)->whereIn($columna, $cotizacionIds)->delete();
+                        }
+                    }
+                }
+
+                $estadoCuentaIds = DB::table('estado_cuenta')->where('id_empresa', $empresaId)->pluck('id')->toArray();
+                if (!empty($estadoCuentaIds)) {
+                    DB::table('estado_cuenta_cotizaciones')->whereIn('estado_cuenta_id', $estadoCuentaIds)->delete();
+                    DB::table('estado_cuenta')->whereIn('id', $estadoCuentaIds)->delete();
+                }
+
+                if (!empty($documIds)) {
+                    DocumCotizacion::whereIn('id', $documIds)->delete();
+                }
+                if (!empty($cotizacionIds)) {
+                    Cotizaciones::whereIn('id', $cotizacionIds)->delete();
+                }
             }
 
             // H. Recalcular saldo de las cuentas bancarias de la empresa
             foreach ($bancos as $banco) {
+                if ($limpiarTodo) {
+                    $banco->saldo_inicial = 0;
+                    $banco->inicial_saldo = 0;
+                    $banco->saldo = 0;
+                    $banco->saveQuietly();
+                    continue;
+                }
+
                 $saldoBase = (float) ($banco->inicial_saldo ?? $banco->saldo_inicial ?? 0);
                 $restantes = CatBancoCuentasMovimientos::where('cuenta_bancaria_id', $banco->id)
                     ->orderBy('fecha_movimiento')
