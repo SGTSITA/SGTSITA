@@ -1269,7 +1269,10 @@ function actualizarFolio(radioSeleccionado) {
 
     input.value = "";
 
-    if (radioSeleccionado.value === "CartaPorte") {
+    if (
+        radioSeleccionado.value === "CartaPorte" ||
+        radioSeleccionado.value === "BoletaPatio"
+    ) {
         container.classList.add("d-none");
         return;
     }
