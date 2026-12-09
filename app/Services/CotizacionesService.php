@@ -1355,6 +1355,70 @@ class CotizacionesService
         );
     }
 
+    public function confirmarDocumentosForaneo(int $cotizacionId, bool $enviarCorreo = true): bool
+    {
+        try {
+            $contenedor = Cotizaciones::join('docum_cotizacion as d', 'cotizaciones.id', '=', 'd.id_cotizacion')
+                ->where('cotizaciones.id', '=', $cotizacionId)
+                ->whereIn('cotizaciones.estatus', ['Documentos Faltantes', 'NO ASIGNADA'])
+                ->where(function ($q) {
+                    $q->whereNull('cotizaciones.tipo_viaje_seleccion')
+                      ->orWhere('cotizaciones.tipo_viaje_seleccion', '!=', 'local');
+                })
+                ->orderBy('cotizaciones.created_at', 'desc')
+                ->selectRaw('cotizaciones.*, d.num_contenedor, d.doc_eir, d.doc_ccp, d.boleta_liberacion, d.doda')
+                ->first();
+
+            if (!$contenedor || !filled($contenedor->doda) || !filled($contenedor->boleta_liberacion)) {
+                return false;
+            }
+
+            $cotizacion = Cotizaciones::find($cotizacionId);
+            if (!$cotizacion) {
+                return false;
+            }
+
+            $tieneTransportista = (int) ($cotizacion->id_proveedor ?? 0) > 0;
+            $nuevoEstatus = $tieneTransportista ? 'Pendiente' : 'NO ASIGNADA';
+
+            if ($cotizacion->estatus === $nuevoEstatus) {
+                return false;
+            }
+
+            $cotizacion->estatus = $nuevoEstatus;
+            $cotizacion->save();
+
+            if ($enviarCorreo) {
+                try {
+                    $cliente = \App\Models\Client::find($cotizacion->id_cliente);
+                    $cuentasCorreo = array_values(array_filter([
+                        env('MAIL_NOTIFICATIONS'),
+                        auth()->user()?->email,
+                    ]));
+                    if (!empty($cuentasCorreo) && $cliente) {
+                        \Illuminate\Support\Facades\Mail::to($cuentasCorreo)
+                            ->send(new \App\Mail\NotificaCotizacionMail($contenedor, $cliente));
+                    }
+                } catch (\Throwable $mailError) {
+                    Log::channel('daily')->warning('Estatus actualizado pero falló envío de correo NotificaCotizacionMail', [
+                        'cotizacion_id' => $cotizacionId,
+                        'estatus' => $nuevoEstatus,
+                        'error' => $mailError->getMessage(),
+                    ]);
+                }
+            }
+
+            return true;
+        } catch (\Throwable $t) {
+            Log::channel('daily')->warning('No fue posible confirmar documentos foráneos.', [
+                'cotizacion_id' => $cotizacionId,
+                'error' => $t->getMessage(),
+            ]);
+
+            return false;
+        }
+    }
+
     public function confirmarDocumentosLocal(int $cotizacionId): void
     {
         try {
@@ -1660,35 +1724,54 @@ class CotizacionesService
      */
     public function storeMultipleLocal(array $contenedores, array $params, $user): array
     {
+        $permisoProveedor = !empty($params['permiso_proveedor']) && (int) $params['permiso_proveedor'] === 1;
+        $normalizarValor = static function ($valor): ?string {
+            if ($valor === null) {
+                return null;
+            }
+            $valor = trim((string) $valor);
+            return ($valor === '' || strtolower($valor) === 'null') ? null : $valor;
+        };
+
+        // Handsontable (cotizacion-multiplelocal.js) siempre envía 15 columnas fijas (0..14),
+        // estén ocultas o no las columnas 1 (Proveedor) y 2 (Transportista):
+        // 0: Subcliente, 1: Proveedor/Empresa, 2: Transportista, 3: # Contenedor,
+        // 4: Origen, 5: Destino, 6: Tamaño, 7: Peso, 8: Fecha Modulación,
+        // 9: Fecha Entrega, 10: Núm Bloque, 11: Hora Inicio, 12: Hora Fin, 13: Dirección, 14: ID
         $row = 1;
-        $sumarIndex = (!empty($params['permiso_proveedor']) && $params['permiso_proveedor'] == 1) ? 2 : 0;
+        $vistosEnLote = [];
 
         foreach ($contenedores as $cont) {
-            $numContenedor = str_replace(' ', '', $cont[3 + $sumarIndex] ?? '');
-            if (empty($numContenedor)) {
+            $numContenedor = strtoupper(preg_replace('/\s+/', '', (string) ($cont[3] ?? '')));
+            if ($numContenedor === '') {
                 throw new \DomainException("El contenedor en la fila {$row} es requerido.");
             }
+            if (isset($vistosEnLote[$numContenedor])) {
+                throw new \DomainException("El contenedor {$numContenedor} está repetido en las filas {$vistosEnLote[$numContenedor]} y {$row}.");
+            }
+            $vistosEnLote[$numContenedor] = $row;
+
             if (DocumCotizacion::where('num_contenedor', $numContenedor)->exists()) {
                 throw new \DomainException("El contenedor {$numContenedor} ya existe en la empresa");
             }
 
-            $numSubCliente = substr($cont[0] ?? '', 0, 5);
-            if (!Subclientes::where('id', $numSubCliente)->exists()) {
+            $numSubCliente = (int) substr((string) ($cont[0] ?? ''), 0, 5);
+            if ($numSubCliente <= 0 || !Subclientes::where('id', $numSubCliente)->exists()) {
                 throw new \DomainException("El subcliente de la fila {$row} no es un cliente registrado");
             }
 
-            if (!empty($params['permiso_proveedor']) && $params['permiso_proveedor'] == 1) {
-                $numProveedor = substr($cont[1] ?? '', 0, 5);
-                if (!Empresas::where('id', $numProveedor)->exists()) {
+            if ($permisoProveedor) {
+                $numProveedor = (int) substr((string) ($cont[1] ?? ''), 0, 5);
+                if ($numProveedor <= 0 || !Empresas::where('id', $numProveedor)->exists()) {
                     throw new \DomainException("El proveedor de la fila {$row} no es un proveedor registrado");
                 }
-                $numTransportista = substr($cont[2] ?? '', 0, 5);
-                if (!Proveedor::where('id', $numTransportista)->exists()) {
+                $numTransportista = (int) substr((string) ($cont[2] ?? ''), 0, 5);
+                if ($numTransportista <= 0 || !Proveedor::where('id', $numTransportista)->exists()) {
                     throw new \DomainException("El transportista de la fila {$row} no es un transportista registrado");
                 }
             }
 
-            $pesoContenedorVal = $cont[5 + $sumarIndex] ?? null;
+            $pesoContenedorVal = $cont[7] ?? null;
             if (is_null($pesoContenedorVal) || $pesoContenedorVal === '' || !is_numeric($pesoContenedorVal) || floatval($pesoContenedorVal) <= 0 || floatval($pesoContenedorVal) > self::MAX_PESO_CONTENEDOR_TON) {
                 throw new \InvalidArgumentException("El peso del contenedor de la fila {$row} debe expresarse en toneladas (mayor a 0 y máximo " . self::MAX_PESO_CONTENEDOR_TON . " toneladas).");
             }
@@ -1696,50 +1779,63 @@ class CotizacionesService
             $row++;
         }
 
-        return DB::transaction(function () use ($contenedores, $params, $user, $sumarIndex) {
-            $origenInicial = $params['origen_captura'] ?? null;
+        return DB::transaction(function () use ($contenedores, $params, $user, $permisoProveedor, $normalizarValor) {
+            $origenInicial = $params['origen_captura'] ?? 'MEC-Multiple-local';
             $pesoReglamentario = 22;
 
             foreach ($contenedores as $contenedor) {
-                $pesocontenedor = (float) ($contenedor[5 + $sumarIndex] ?? 0);
-                $numSubCliente = substr($contenedor[0], 0, 5);
-                $numContenedor = str_replace(' ', '', $contenedor[3 + $sumarIndex]);
+                $datosPeso = $this->validarYCalcularPesoSobrepeso($contenedor[7] ?? null, $pesoReglamentario);
+                $numSubCliente = (int) substr((string) ($contenedor[0] ?? ''), 0, 5);
+                $numContenedor = strtoupper(preg_replace('/\s+/', '', (string) ($contenedor[3] ?? '')));
+
+                $idEmpresaFinal = $permisoProveedor
+                    ? (int) substr((string) ($contenedor[1] ?? ''), 0, 5)
+                    : (int) $user->id_empresa;
+                $idTransportista = $permisoProveedor
+                    ? (int) substr((string) ($contenedor[2] ?? ''), 0, 5)
+                    : (!empty($params['id_transportista']) ? (int) $params['id_transportista'] : null);
+
+                $origen = $normalizarValor($contenedor[4] ?? null);
+                $destino = $normalizarValor($contenedor[5] ?? null);
+                $tamano = $normalizarValor($contenedor[6] ?? null);
+                $fechaModulacion = $normalizarValor($contenedor[8] ?? null);
+                $fechaEntrega = $normalizarValor($contenedor[9] ?? null);
+                $bloque = $normalizarValor($contenedor[10] ?? null);
+                $horaInicio = $normalizarValor($contenedor[11] ?? null);
+                $horaFin = $normalizarValor($contenedor[12] ?? null);
+                $direccion = $normalizarValor($contenedor[13] ?? null);
 
                 $cotizaciones = new Cotizaciones();
                 $cotizaciones->id_cliente = $user->id_cliente;
                 $cotizaciones->id_subcliente = $numSubCliente;
-                if (!empty($params['permiso_proveedor']) && $params['permiso_proveedor'] == 1) {
-                    $numProveedor = substr($contenedor[1], 0, 5);
-                    $numTransportista = substr($contenedor[2], 0, 5);
-                    $cotizaciones->id_empresa = $numProveedor;
-                    $cotizaciones->id_proveedor = $numTransportista;
-                    $cotizaciones->empresa_local = $params['id_proveedor'] ?? null;
-                } else {
-                    $cotizaciones->id_empresa = $user->id_empresa;
-                }
-                if (!empty($params['id_transportista']) && $params['id_transportista'] !== $cotizaciones->id_proveedor) {
-                    $cotizaciones->id_proveedor = $params['id_transportista'];
-                    $cotizaciones->transportista_local = $params['id_transportista'] ?? null;
-                }
-                $cotizaciones->origen = $contenedor[2 + $sumarIndex] ?? null;
-                $cotizaciones->destino = $contenedor[3 + $sumarIndex] ?? null;
-                $cotizaciones->tamano = $contenedor[4 + $sumarIndex] ?? null;
-                $cotizaciones->peso_contenedor = $pesocontenedor;
-                $cotizaciones->bloque = $contenedor[14 + $sumarIndex] ?? null;
-                $cotizaciones->bloque_hora_i = $contenedor[15 + $sumarIndex] ?? null;
-                $cotizaciones->bloque_hora_f = $contenedor[16 + $sumarIndex] ?? null;
-                $cotizaciones->direccion_entrega = $contenedor[17 + $sumarIndex] ?? null;
+                $cotizaciones->sub_cliente_local = $numSubCliente;
+                $cotizaciones->id_empresa = $idEmpresaFinal;
+                $cotizaciones->empresa_local = $idEmpresaFinal;
+                $cotizaciones->id_proveedor = $idTransportista;
+                $cotizaciones->transportista_local = $idTransportista;
+                $cotizaciones->tipo_viaje_seleccion = 'local';
+                $cotizaciones->jerarquia = 'Principal';
+                $cotizaciones->en_patio = 1;
+                $cotizaciones->estatus_maniobra_id = 4;
+                $cotizaciones->origen = $origen;
+                $cotizaciones->destino = $destino;
+                $cotizaciones->origen_local = $origen;
+                $cotizaciones->destino_local = $destino;
+                $cotizaciones->tamano = $tamano;
+                $cotizaciones->peso_contenedor = $datosPeso['peso_contenedor'];
+                $cotizaciones->bloque = $bloque;
+                $cotizaciones->bloque_hora_i = $horaInicio;
+                $cotizaciones->bloque_hora_f = $horaFin;
+                $cotizaciones->direccion_entrega = $direccion;
                 $cotizaciones->otro = 0;
-                $cotizaciones->fecha_modulacion = $contenedor[12 + $sumarIndex] ?? null;
-                $cotizaciones->fecha_entrega = $contenedor[13 + $sumarIndex] ?? null;
-                $cotizaciones->bloque_local = $contenedor[14 + $sumarIndex] ?? null;
-                $cotizaciones->bloque_hora_i_local = $contenedor[15 + $sumarIndex] ?? null;
-                $cotizaciones->bloque_hora_f_local = $contenedor[16 + $sumarIndex] ?? null;
-                $cotizaciones->origen_local = $params['origen'] ?? null;
-                $cotizaciones->destino_local = $params['destino'] ?? null;
+                $cotizaciones->fecha_modulacion = $fechaModulacion;
+                $cotizaciones->fecha_entrega = $fechaEntrega;
+                $cotizaciones->bloque_local = $bloque;
+                $cotizaciones->bloque_hora_i_local = $horaInicio;
+                $cotizaciones->bloque_hora_f_local = $horaFin;
                 $cotizaciones->costo_maniobra_local = 0;
                 $cotizaciones->estado_contenedor = 'AMARILLO';
-                $cotizaciones->fecha_modulacion_local = $contenedor[12 + $sumarIndex] ?? null;
+                $cotizaciones->fecha_modulacion_local = $fechaModulacion;
                 $cotizaciones->puerto = 'Lazaro';
                 $cotizaciones->fecha_ingreso_puerto = null;
                 $cotizaciones->fecha_salida_puerto = null;
@@ -1759,8 +1855,8 @@ class CotizacionesService
                 $cotizaciones->retencion = 0;
                 $cotizaciones->peso_reglamentario = $pesoReglamentario;
                 $cotizaciones->precio_sobre_peso = 0;
-                $cotizaciones->sobrepeso = ($pesocontenedor > $pesoReglamentario) ? $pesocontenedor - $pesoReglamentario : 0;
-                $cotizaciones->estatus = !empty($params['uuid']) ? 'Documentos Faltantes' : 'Pendiente';
+                $cotizaciones->sobrepeso = $datosPeso['sobrepeso'];
+                $cotizaciones->estatus = 'Documentos Faltantes';
                 $cotizaciones->precio_viaje = 0;
                 $cotizaciones->burreo = 0;
                 $cotizaciones->maniobra = 0;
@@ -1775,10 +1871,17 @@ class CotizacionesService
                 $cotizaciones->user_id = $user->id;
                 $cotizaciones->save();
 
+                BitacoraCotizacionesEstatus::create([
+                    'cotizaciones_id' => $cotizaciones->id,
+                    'estatus_id' => 4,
+                    'user_id' => $user->id,
+                    'nota' => 'Creación de cotización local (carga múltiple)',
+                ]);
+
                 $docucotizaciones = new DocumCotizacion();
                 $docucotizaciones->id_cotizacion = $cotizaciones->id;
                 $docucotizaciones->num_contenedor = $numContenedor;
-                $docucotizaciones->id_empresa = $cotizaciones->id_empresa;
+                $docucotizaciones->id_empresa = $idEmpresaFinal;
                 $docucotizaciones->save();
             }
 
