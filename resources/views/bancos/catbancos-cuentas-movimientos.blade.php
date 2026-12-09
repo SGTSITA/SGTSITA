@@ -204,13 +204,29 @@
                     <div class="d-flex align-items-center gap-3 flex-wrap">
 
                         {{-- Periodo --}}
-                        <div class="d-flex align-items-center gap-3">
+                        <div class="d-flex align-items-center gap-3 flex-wrap">
 
                             <div class="d-flex align-items-center gap-2" style="margin-left: 20px">
                                 <label class="mb-0 fw-semibold text-sm">Periodo:</label>
                                 <input type="text" id="daterange" readonly class="form-control form-control-sm"
                                     style="width: auto; min-width: 200px; box-shadow: none" />
                             </div>
+
+                            @if (!empty($esEmpresaGlobal))
+                                <div class="d-flex align-items-center gap-2">
+                                    <label for="filtroEquipoMovimientos" class="mb-0 fw-semibold text-sm">Unidad:</label>
+                                    <select id="filtroEquipoMovimientos" class="form-select form-select-sm"
+                                        style="width: auto; min-width: 190px; box-shadow: none">
+                                        <option value="">-- Todas las unidades --</option>
+                                        @foreach ($equipos ?? [] as $eq)
+                                            <option value="{{ $eq->id }}">
+                                                {{ $eq->id_equipo ?: $eq->placas }}
+                                                {{ $eq->marca ? '(' . $eq->marca . ')' : '' }}
+                                            </option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                            @endif
 
                         </div>
 
@@ -233,6 +249,7 @@
                                 <input type="hidden" name="cuenta_id" id="cuentaIdInput">
                                 <input type="hidden" name="fecha_inicio" id="fechaInicioInput">
                                 <input type="hidden" name="fecha_fin" id="fechaFinInput">
+                                <input type="hidden" name="id_equipo" id="idEquipoInput">
                             </form>
 
                         </div>
@@ -306,6 +323,8 @@
 
             document.getElementById('fechaInicioInput').value = fechaInicioGlobal;
             document.getElementById('fechaFinInput').value = fechaFinGlobal;
+            const selEquipoExport = document.getElementById('filtroEquipoMovimientos');
+            document.getElementById('idEquipoInput').value = selEquipoExport ? selEquipoExport.value : '';
 
             document.getElementById('formExport').submit();
         }
@@ -434,15 +453,31 @@
 
             let fechaInicio = inicio;
             let fechaFin = fin;
+            const selEquipo = document.getElementById('filtroEquipoMovimientos');
+            const idEquipo = selEquipo ? selEquipo.value : '';
+            const params = new URLSearchParams({
+                fecha_inicio: fechaInicio,
+                fecha_fin: fechaFin,
+            });
+            if (idEquipo) {
+                params.append('id_equipo', idEquipo);
+            }
 
             fetch(
-                    `/bancos/cat-bancos/cuentas/movimientosperiodo/${cuentaId}?fecha_inicio=${fechaInicio}&fecha_fin=${fechaFin}`
+                    `/bancos/cat-bancos/cuentas/movimientosperiodo/${cuentaId}?${params.toString()}`
                 )
                 .then(response => response.json())
                 .then(data => {
                     //console.log(data);
                     actualizarVista(data);
                 });
+        }
+
+        const filtroEquipoEl = document.getElementById('filtroEquipoMovimientos');
+        if (filtroEquipoEl) {
+            filtroEquipoEl.addEventListener('change', function() {
+                cargarMovimientos(fechaInicioGlobal, fechaFinGlobal);
+            });
         }
 
         function toggleDetalle(id) {

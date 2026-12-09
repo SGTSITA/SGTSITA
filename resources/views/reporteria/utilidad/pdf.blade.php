@@ -194,6 +194,7 @@
                 <thead>
                     <tr>
                         <th>Núm Contenedor</th>
+                        <th>Peso Cont.</th>
                         <th>Cliente</th>
                         <th>Precio Viaje</th>
                         <th>Pago Operación</th>
@@ -209,6 +210,7 @@
                     @foreach ($cotizaciones as $cotizacion)
                         <tr>
                             <td>{{ $cotizacion['numContenedor'] }}</td>
+                            <td>{{ number_format(floatval($cotizacion['pesoContenedor'] ?? 0), 2) }}</td>
                             <td>{{ $cotizacion['cliente'] }}</td>
                             <td>$ {{ number_format(floatval($cotizacion['precioViaje'] ?? 0), 2) }}</td>
                             <td>$ {{ number_format(floatval($cotizacion['pagoOperacion'] ?? 0), 2) }}</td>
@@ -225,7 +227,7 @@
                 </tbody>
                 <tfoot style="text-align: center; font-size: 14px; font-weight: bold">
                     <tr style="text-align: center; font-size: 14px; font-weight: bold">
-                        <td colspan="2">TOTAL</td>
+                        <td colspan="3">TOTAL</td>
 
                         <td>$ {{ number_format(floatval($cotizaciones->sum('precioViaje')), 2) }}</td>
                         <td>$ {{ number_format(floatval($cotizaciones->sum('pagoOperacion')), 2) }}</td>
@@ -286,6 +288,7 @@
                         <thead>
                             <tr style="background-color: #f2f2f2;">
                                 <th>Núm Contenedor</th>
+                                <th>Peso Cont.</th>
                                 <th>Cliente</th>
                                 <th>Precio Viaje</th>
                                 <th>Pago Operación</th>
@@ -301,6 +304,7 @@
                             @foreach ($itemsUnidad as $cotizacion)
                                 <tr>
                                     <td>{{ $cotizacion['numContenedor'] }}</td>
+                                    <td>{{ number_format(floatval($cotizacion['pesoContenedor'] ?? 0), 2) }}</td>
                                     <td>{{ $cotizacion['cliente'] }}</td>
                                     <td>$ {{ number_format(floatval($cotizacion['precioViaje'] ?? 0), 2) }}</td>
                                     <td>$ {{ number_format(floatval($cotizacion['pagoOperacion'] ?? 0), 2) }}</td>
@@ -317,7 +321,7 @@
                         </tbody>
                         <tfoot style="text-align: center; font-size: 12px; font-weight: bold">
                             <tr style="background-color: #e9ecef;">
-                                <td colspan="2">SUBTOTAL VIAJES UNIDAD ({{ $unidadTexto }})</td>
+                                <td colspan="3">SUBTOTAL VIAJES UNIDAD ({{ $unidadTexto }})</td>
                                 <td>$ {{ number_format(floatval(collect($itemsUnidad)->sum('precioViaje')), 2) }}</td>
                                 <td>$ {{ number_format(floatval(collect($itemsUnidad)->sum('pagoOperacion')), 2) }}</td>
                                 <td>$ {{ number_format(floatval(collect($itemsUnidad)->sum('gastosExtra')), 2) }}</td>
@@ -403,6 +407,7 @@
                         <thead>
                             <tr style="background-color: #f2f2f2;">
                                 <th>Núm Contenedor</th>
+                                <th>Peso Cont.</th>
                                 <th>Cliente</th>
                                 <th>Precio Viaje</th>
                                 <th>Pago Operación</th>
@@ -418,6 +423,7 @@
                             @foreach ($viajesHuerfanos as $cotizacion)
                                 <tr>
                                     <td>{{ $cotizacion['numContenedor'] }}</td>
+                                    <td>{{ number_format(floatval($cotizacion['pesoContenedor'] ?? 0), 2) }}</td>
                                     <td>{{ $cotizacion['cliente'] }}</td>
                                     <td>$ {{ number_format(floatval($cotizacion['precioViaje'] ?? 0), 2) }}</td>
                                     <td>$ {{ number_format(floatval($cotizacion['pagoOperacion'] ?? 0), 2) }}</td>
@@ -432,7 +438,7 @@
                         </tbody>
                         <tfoot style="text-align: center; font-size: 12px; font-weight: bold">
                             <tr style="background-color: #e9ecef;">
-                                <td colspan="2">SUBTOTAL VIAJES SIN UNIDAD</td>
+                                <td colspan="3">SUBTOTAL VIAJES SIN UNIDAD</td>
                                 <td colspan="6"></td>
                                 <td>${{ number_format(floatval(collect($viajesHuerfanos)->sum('utilidad')), 2) }}</td>
                                 <td></td>

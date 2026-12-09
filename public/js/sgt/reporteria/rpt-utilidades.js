@@ -178,6 +178,18 @@ const gridOptions = {
 
     columnDefs: [
         { field: "numContenedor", filter: true, floatingFilter: true },
+        {
+            field: "pesoContenedor",
+            headerName: "Peso Contenedor",
+            width: 150,
+            filter: "agNumberColumnFilter",
+            floatingFilter: true,
+            valueFormatter: (params) =>
+                params.value !== null && params.value !== undefined && params.value !== ""
+                    ? `${Number(params.value).toLocaleString("es-MX", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ton`
+                    : "",
+            cellStyle: { textAlign: "right" },
+        },
         { field: "cliente", filter: true, floatingFilter: true },
         {
             field: "precioViaje",
