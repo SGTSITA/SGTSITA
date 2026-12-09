@@ -359,7 +359,7 @@ class ResetDatosPruebaEmpresaCommand extends Command
 
                     DB::table('cobros_pagos_cotizaciones')->whereIn('cotizacion_id', $cotizacionIds)->delete();
                     if (!empty($cobroPagoIds)) {
-                        DB::table('pagos_cobros')->whereIn('id', $cobroPagoIds)->delete();
+                        DB::table('cobros_pagos')->whereIn('id', $cobroPagoIds)->delete();
                     }
 
                     DB::table('estado_cuenta_cotizaciones')->whereIn('cotizacion_id', $cotizacionIds)->delete();
