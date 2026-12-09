@@ -130,8 +130,9 @@ class CatBancoController extends Controller
         $empresaId = auth()->user()->id_empresa;
         $fecha_ini = $request->fecha_inicio;
         $fecha_fin = $request->fecha_fin;
+        $idEquipo = $request->filled('id_equipo') ? (int) $request->id_equipo : null;
 
-        $data = $this->bankService->obtenerDetalleCuenta($idcuenta, $empresaId, $fecha_ini, $fecha_fin);
+        $data = $this->bankService->obtenerDetalleCuenta($idcuenta, $empresaId, $fecha_ini, $fecha_fin, $idEquipo);
 
         return response()->json($data);
     }
@@ -208,10 +209,12 @@ class CatBancoController extends Controller
             'formato' => 'required|in:pdf,excel',
             'fecha_inicio' => 'nullable|date',
             'fecha_fin' => 'nullable|date',
+            'id_equipo' => 'nullable|integer',
         ]);
 
         $empresaId = auth()->user()->id_empresa;
-        $data = $this->bankService->obtenerDetalleCuenta($request->cuenta_id, $empresaId, $request->fecha_inicio, $request->fecha_fin);
+        $idEquipo = $request->filled('id_equipo') ? (int) $request->id_equipo : null;
+        $data = $this->bankService->obtenerDetalleCuenta($request->cuenta_id, $empresaId, $request->fecha_inicio, $request->fecha_fin, $idEquipo);
 
         if ($request->formato === 'excel') {
             return Excel::download(

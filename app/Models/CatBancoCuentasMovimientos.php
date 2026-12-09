@@ -116,9 +116,25 @@ class CatBancoCuentasMovimientos extends Model
                        $sub->select('id')->from('asignaciones')->where('id_camion', $equipoId);
                    });
             })
-            // 5. En la columna detalles JSON (para items con id_equipo)
-            ->orWhereJsonContains('detalles', ['id_equipo' => (int) $equipoId])
-            ->orWhereJsonContains('detalles', ['id_equipo' => (string) $equipoId]);
+            // 5. A través de cobros CXC (referenciaable CobroPago -> cobros_pagos_cotizaciones -> asignaciones.id_camion)
+            ->orWhere(function ($cq) use ($equipoId) {
+                $cq->where('referenciaable_type', \App\Models\CobroPago::class)
+                   ->whereIn('referenciaable_id', function ($sub) use ($equipoId) {
+                       $sub->select('cpc.cobro_pago_id')
+                           ->from('cobros_pagos_cotizaciones as cpc')
+                           ->join('docum_cotizacion as dc', 'dc.id_cotizacion', '=', 'cpc.cotizacion_id')
+                           ->join('asignaciones as a', 'a.id_contenedor', '=', 'dc.id')
+                           ->where('a.id_camion', $equipoId);
+                   });
+            });
+            // 6. En la columna detalles JSON (para items con id_equipo)
+            if ($q->getConnection()->getDriverName() === 'sqlite') {
+                $q->orWhere('detalles', 'like', '%"id_equipo":' . (int) $equipoId . '%')
+                  ->orWhere('detalles', 'like', '%"id_equipo":"' . (int) $equipoId . '"%');
+            } else {
+                $q->orWhereJsonContains('detalles', ['id_equipo' => (int) $equipoId])
+                  ->orWhereJsonContains('detalles', ['id_equipo' => (string) $equipoId]);
+            }
         });
     }
 
