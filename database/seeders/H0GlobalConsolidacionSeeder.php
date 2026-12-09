@@ -530,9 +530,22 @@ class H0GlobalConsolidacionSeeder extends Seeder
             return (int) $existente->id;
         }
 
+        $codigoBase = strtoupper(preg_replace('/[^A-Z0-9]/i', '', (string) ($origen->codigo ?? substr($nombre, 0, 6))));
+        if ($codigoBase === '') {
+            $codigoBase = 'BCO';
+        }
+        $sufijoEmpresa = '-' . $h0GlobalId;
+        $codigoCandidato = substr($codigoBase, 0, 20 - strlen($sufijoEmpresa)) . $sufijoEmpresa;
+        $contadorCodigo = 2;
+        while (DB::table('cat_bancos')->where('codigo', $codigoCandidato)->exists()) {
+            $sufijoExtra = '-' . $h0GlobalId . '-' . $contadorCodigo;
+            $codigoCandidato = substr($codigoBase, 0, 20 - strlen($sufijoExtra)) . $sufijoExtra;
+            $contadorCodigo++;
+        }
+
         return (int) DB::table('cat_bancos')->insertGetId([
             'nombre'           => $nombre,
-            'codigo'           => $origen->codigo ?? null,
+            'codigo'           => $codigoCandidato,
             'razon_social'     => $origen->razon_social ?? $nombre,
             'logo'             => $origen->logo ?? null,
             'color'            => $origen->color ?? '#1e293b',
