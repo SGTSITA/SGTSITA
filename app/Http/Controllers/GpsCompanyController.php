@@ -157,16 +157,17 @@ class GpsCompanyController extends Controller
         $mensajeError = null;
         $resp = null;
         $gpsCompany = GpsCompany::find((int) $r->gps);
-        $esTelcel = $gpsCompany && str_contains(strtolower((string) ($gpsCompany->url_conexion ?: $gpsCompany->url)), '3dtracking.net');
-        switch ($esTelcel ? 9 : (int) $r->gps) {
-            case 1: //Global GPS ok refactor
+        $gpsIdentifier = $gpsCompany?->resolved_identifier
+            ?? GpsCompany::resolveIdentifier(null, (int) $r->gps);
+        switch ($gpsIdentifier) {
+            case GpsCompany::IDENTIFIER_GLOBAL: //Global GPS ok refactor
                 $token = GlobalGpsTrait::getAccessToken(
                     $credenciales['appkey'] ?? null,
                     $credenciales['account'] ?? null, true
                 );
                 break;
 
-            case 2: //Jimi GPS refactor ok
+            case GpsCompany::IDENTIFIER_JIMI: //Jimi GPS refactor ok
 
 
                 $token = JimiGpsTrait::getGpsAccessToken(
@@ -174,7 +175,7 @@ class GpsCompanyController extends Controller
                 );
                 break;
 
-            case 3: //Lego GPS refactor ok
+            case GpsCompany::IDENTIFIER_LEGO: //Lego GPS refactor ok
                 $response = LegoGpsTrait::getLocation($credenciales,true);
 
                 $token = $response->success;
@@ -182,13 +183,13 @@ class GpsCompanyController extends Controller
                  break;
 
 
-            case 4: //Tracker GPS MX refactor ok
+            case GpsCompany::IDENTIFIER_TRACKER_MX: //Tracker GPS MX refactor ok
                 $token = GpsTrackerMXTrait::getGpsAccessToken(
                                       $credenciales, true
                 );
                 break;
 
-            case 5: // Beyond GPS tajiro refactor ok
+            case GpsCompany::IDENTIFIER_BEYOND: // Beyond GPS tajiro refactor ok
 
                 $response = BeyondGPSTrait::getLocation(
                     $credenciales['user'] ?? null,
@@ -226,7 +227,7 @@ class GpsCompanyController extends Controller
 
                 break;
 
-            case 6: // Wialon GPS refactor ok
+            case GpsCompany::IDENTIFIER_WIALON: // Wialon GPS refactor ok
                 $responseWialon =   WialonGpsTrait::getloginLocation(
                     $credenciales['token'] ?? null,
                     $credenciales['SID'] ?? null, true
@@ -245,7 +246,7 @@ class GpsCompanyController extends Controller
                 $token = true;
                 break;
 
-            case 7: // SIS GPS / Naanix refactor
+            case GpsCompany::IDENTIFIER_SIS_NAANIX: // SIS GPS / Naanix refactor
                 $accountVal = !empty($credenciales['appkey'])
                     ? $credenciales['appkey']
                     : ($credenciales['account'] ?? ($credenciales['client_id'] ?? config('services.GPS_SIS_URL.client_id', 937184269)));
@@ -274,7 +275,7 @@ class GpsCompanyController extends Controller
                 break;
 
 
-            case 8: //SkyAngel GPS refactor ok
+            case GpsCompany::IDENTIFIER_SKYANGEL: //SkyAngel GPS refactor ok
 
 
                 $username =    $credenciales['email'] ?? null;
@@ -294,7 +295,7 @@ class GpsCompanyController extends Controller
 
                 break;
 
-            case 9: // Telcel GPS / Tecnologistik (3dtracking)
+            case GpsCompany::IDENTIFIER_TELCEL: // Telcel GPS / Tecnologistik (3dtracking)
                 $username = $credenciales['username'] ?? ($credenciales['user'] ?? ($credenciales['email'] ?? null));
                 $password = $credenciales['password'] ?? null;
 
@@ -557,11 +558,12 @@ class GpsCompanyController extends Controller
             $token = null;
 
             $gpsCompanyEquipo = GpsCompany::find((int) $r->gps_company_id);
-            $esTelcelEquipo = $gpsCompanyEquipo && str_contains(strtolower((string) ($gpsCompanyEquipo->url_conexion ?: $gpsCompanyEquipo->url)), '3dtracking.net');
+            $gpsIdentifierEquipo = $gpsCompanyEquipo?->resolved_identifier
+                ?? GpsCompany::resolveIdentifier(null, (int) $r->gps_company_id);
 
             /* ================= VALIDACIÓN ================= */
-            switch ($esTelcelEquipo ? 9 : (int) $r->gps_company_id) {
-                case 1: // Global GPS refactor ok
+            switch ($gpsIdentifierEquipo) {
+                case GpsCompany::IDENTIFIER_GLOBAL: // Global GPS refactor ok
                     $token = GlobalGpsTrait::getAccessToken(
                         $credenciales['appkey'] ?? null,
                         $credenciales['account'] ?? null, true
@@ -569,7 +571,7 @@ class GpsCompanyController extends Controller
                     $resp = $token;
                     break;
 
-                case 2: // Jimi GPS refactor ok
+                case GpsCompany::IDENTIFIER_JIMI: // Jimi GPS refactor ok
                     $token = JimiGpsTrait::getGpsAccessToken(
 
                         $credenciales, true
@@ -577,14 +579,14 @@ class GpsCompanyController extends Controller
                     $resp = $token;
                     break;
 
-                case 3: // Lego GPS refactor ok
+                case GpsCompany::IDENTIFIER_LEGO: // Lego GPS refactor ok
                     $response = LegoGpsTrait::getLocation($credenciales, true);
 
                      $resp = $response;
                     $token = $response->success;
                     break;
 
-                case 4: // Tracker GPS MX refactor ok
+                case GpsCompany::IDENTIFIER_TRACKER_MX: // Tracker GPS MX refactor ok
                     $token = GpsTrackerMXTrait::getGpsAccessToken(
 
                         $credenciales, true
@@ -593,7 +595,7 @@ class GpsCompanyController extends Controller
                     break;
 
 
-                case 5: // Beyond GPS tajiro refactor ok
+                case GpsCompany::IDENTIFIER_BEYOND: // Beyond GPS tajiro refactor ok
 
                     $response = BeyondGPSTrait::getLocation(
                         $credenciales['user'] ?? null,
@@ -629,7 +631,7 @@ class GpsCompanyController extends Controller
                     $token = true;
                     break;
 
-                case 6: // Wialon GPS refactor ok
+                case GpsCompany::IDENTIFIER_WIALON: // Wialon GPS refactor ok
 
                     $responseWialon = WialonGpsTrait::getloginLocation(
                         $credenciales['token'] ?? null,
@@ -653,7 +655,7 @@ class GpsCompanyController extends Controller
                     break;
 
 
-                case 7: // SIS GPS / Naanix refactor
+                case GpsCompany::IDENTIFIER_SIS_NAANIX: // SIS GPS / Naanix refactor
                     $accountVal = !empty($credenciales['appkey'])
                         ? $credenciales['appkey']
                         : ($credenciales['account'] ?? ($credenciales['client_id'] ?? config('services.GPS_SIS_URL.client_id', 937184269)));
@@ -674,7 +676,7 @@ class GpsCompanyController extends Controller
                     $token = $data->success;
                     break;
 
-                case 8: //SkyAngel GPS refactor ok
+                case GpsCompany::IDENTIFIER_SKYANGEL: //SkyAngel GPS refactor ok
 
 
                     $username =    $credenciales['email'] ?? null;
@@ -694,7 +696,7 @@ class GpsCompanyController extends Controller
 
                     break;
 
-                case 9: // Telcel GPS / Tecnologistik (3dtracking)
+                case GpsCompany::IDENTIFIER_TELCEL: // Telcel GPS / Tecnologistik (3dtracking)
                     $username = $credenciales['username'] ?? ($credenciales['user'] ?? ($credenciales['email'] ?? null));
                     $password = $credenciales['password'] ?? null;
 

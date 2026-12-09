@@ -15,19 +15,30 @@ use Throwable;
  * Trait TelcelGpsTrait
  *
  * Implementa la integración con el servicio REST/JSON de Telcel / Tecnologistik
- * sobre la plataforma 3dtracking API v1.0 (https://api.3dtracking.net/api/v1.0/).
+ * sobre la plataforma 3dtracking API v2 (https://apiv2.3dtracking.net/api/v1.0/).
  */
 trait TelcelGpsTrait
 {
     /**
-     * Obtiene la URL base del API de Telcel / Tecnologistik.
+     * Obtiene la URL base normalizada del API de Telcel / Tecnologistik (<host>/api/v1.0).
+     * Evita duplicar u omitir el prefijo /api/v1.0 independientemente de cómo se configure TELCEL_GPS_URL.
      */
     protected static function getTelcelBaseUrl(): string
     {
-        return rtrim(
-            (string) config('services.TelcelGps.url_base', 'https://api.3dtracking.net/api/v1.0'),
+        $configured = rtrim(
+            (string) config('services.TelcelGps.url_base', 'https://apiv2.3dtracking.net'),
             '/'
         );
+
+        if ($configured === '') {
+            $configured = 'https://apiv2.3dtracking.net';
+        }
+
+        if (str_ends_with(strtolower($configured), '/api/v1.0')) {
+            return $configured;
+        }
+
+        return $configured . '/api/v1.0';
     }
 
     /**
@@ -96,7 +107,10 @@ trait TelcelGpsTrait
     protected static function isTelcelStatusOk(array $body): bool
     {
         if (!isset($body['Status']) || !is_array($body['Status'])) {
-            return isset($body['Result']);
+            return isset($body['Result'])
+                || isset($body['UserIdGuid'])
+                || isset($body['userIdGuid'])
+                || array_is_list($body);
         }
 
         $status = $body['Status'];
@@ -198,12 +212,12 @@ trait TelcelGpsTrait
             }
         }
 
-        $url = self::getTelcelBaseUrl() . '/Authentication/UserAuthenticate';
+        $url = self::getTelcelBaseUrl() . '/authentication/userauthenticate';
 
         try {
             $response = self::buildTelcelHttpClient()->get($url, [
-                'UserName' => $username,
-                'Password' => $password,
+                'username' => $username,
+                'password' => $password,
             ]);
 
             $body = $response->json();
@@ -226,7 +240,7 @@ trait TelcelGpsTrait
                 );
             }
 
-            $result = is_array($body['Result'] ?? null) ? $body['Result'] : [];
+            $result = is_array($body['Result'] ?? null) ? $body['Result'] : $body;
             $userIdGuid = $result['UserIdGuid'] ?? $result['userIdGuid'] ?? null;
             $sessionId = $result['SessionId'] ?? $result['sessionId'] ?? null;
 
@@ -308,7 +322,7 @@ trait TelcelGpsTrait
             return $auth;
         }
 
-        $url = self::getTelcelBaseUrl() . '/Units/Unit/List';
+        $url = self::getTelcelBaseUrl() . '/units/unit/list';
 
         try {
             $response = self::buildTelcelHttpClient()->get($url, [
@@ -348,7 +362,9 @@ trait TelcelGpsTrait
                 );
             }
 
-            $units = is_array($body['Result'] ?? null) ? $body['Result'] : [];
+            $units = is_array($body['Result'] ?? null)
+                ? $body['Result']
+                : (array_is_list($body) ? $body : []);
             $mapPorImei = [];
             $mapPorUid = [];
             $mapPorName = [];
@@ -447,7 +463,7 @@ trait TelcelGpsTrait
                 return $auth;
             }
 
-            $url = self::getTelcelBaseUrl() . '/Units/LatestPositionsList';
+            $url = self::getTelcelBaseUrl() . '/units/latestpositionslist';
             $query = [
                 'UserIdGuid' => $auth->data['UserIdGuid'],
                 'SessionId'  => $auth->data['SessionId'],
@@ -491,7 +507,7 @@ trait TelcelGpsTrait
                     );
                 }
 
-                $result = $body['Result'] ?? [];
+                $result = $body['Result'] ?? (array_is_list($body) ? $body : []);
                 $positions = is_array($result) ? $result : [];
 
                 $apiResponse = new ApiResponse(
@@ -555,7 +571,7 @@ trait TelcelGpsTrait
             return $auth;
         }
 
-        $url = self::getTelcelBaseUrl() . '/Units/' . rawurlencode($uid) . '/PositionAtTime';
+        $url = self::getTelcelBaseUrl() . '/units/' . rawurlencode($uid) . '/positionattime';
         $query = [
             'UserIdGuid'             => $auth->data['UserIdGuid'],
             'SessionId'              => $auth->data['SessionId'],
@@ -596,7 +612,7 @@ trait TelcelGpsTrait
 
             return new ApiResponse(
                 success: true,
-                data: is_array($body['Result'] ?? null) ? $body['Result'] : [],
+                data: is_array($body['Result'] ?? null) ? $body['Result'] : $body,
                 message: 'Posición histórica obtenida correctamente de Telcel GPS.',
                 status: 200
             );

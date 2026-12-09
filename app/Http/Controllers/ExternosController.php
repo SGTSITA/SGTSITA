@@ -314,39 +314,7 @@ class ExternosController extends Controller
     }
     public static function confirmarDocumentos($cotizacion)
     {
-        try {
-            Log::channel('daily')->info('Maniobra  '.$cotizacion);
-
-            $contenedor = Cotizaciones::join('docum_cotizacion as d', 'cotizaciones.id', '=', 'd.id_cotizacion')
-            ->where('cotizaciones.id', '=', $cotizacion)
-            ->where('estatus', '=', 'Documentos Faltantes')
-            ->orderBy('created_at', 'desc')
-            ->selectRaw('cotizaciones.*, d.num_contenedor,d.doc_eir,doc_ccp ,d.boleta_liberacion,d.doda')
-            ->first();
-            if ($contenedor) {
-                Log::channel('daily')->info('Doda: '.$contenedor->doda.' / liberacion:'.$contenedor->boleta_liberacion);
-
-            }
-
-
-
-            if ($contenedor && $contenedor->doda != null && $contenedor->boleta_liberacion != null) {
-                Log::channel('daily')->info('Doda2: '.$contenedor->doda.' / liberacion2:'.$contenedor->boleta_liberacion);
-                $cotizacionC = Cotizaciones::where('id', $cotizacion)->first();
-                $cotizacionC->estatus = (is_null($cotizacionC->id_proveedor)) ? 'NO ASIGNADA' : 'Pendiente';
-                $cliente = Client::where('id', $cotizacionC->id_cliente)->first();
-                $cotizacionC->save();
-
-                $cuentasCorreo = [env('MAIL_NOTIFICATIONS'),Auth::User()->email];
-                $cuentasCorreo2 = Correo::where('cotizacion_nueva', 1)->get()->pluck('correo')->toArray();
-
-                Mail::to($cuentasCorreo)->send(new \App\Mail\NotificaCotizacionMail($contenedor, $cliente));
-
-            }
-        } catch (\Throwable $t) {
-            Log::channel('daily')->info('Maniobra no se pudo enviar al admin. id: '.$cotizacion.'. '.$t->getMessage());
-        }
-
+        app(CotizacionesService::class)->confirmarDocumentosForaneo((int) $cotizacion, true);
     }
 
     public function cancelarViaje(Request $request)

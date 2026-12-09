@@ -1423,8 +1423,13 @@ $this->CotizacionesService->procesarDocumento(
 
             $cambioTransportista = false;
             if ($request->has('id_transportista')) {
-                $idTransportistai = (int) $request->id_transportista;
-                if ($idTransportistai !== (int) $cotizaciones->id_proveedor) { //checar si se cambio de proveedor
+                $idTransportistai = ($request->filled('id_transportista') && (int) $request->id_transportista > 0)
+                    ? (int) $request->id_transportista
+                    : null;
+                $proveedorActual = ((int) ($cotizaciones->id_proveedor ?? 0) > 0)
+                    ? (int) $cotizaciones->id_proveedor
+                    : null;
+                if ($idTransportistai !== $proveedorActual) { //checar si se cambio de proveedor
                     $cotizaciones->id_proveedor = $idTransportistai;
                     $cambioTransportista = true;
                 }
@@ -1521,6 +1526,13 @@ $this->CotizacionesService->procesarDocumento(
             }
             $cotizaciones->direccion_entrega = $request->direccion_entrega;
             $cotizaciones->save();
+
+            // Reevaluar estatus (Documentos Faltantes / NO ASIGNADA -> Pendiente) después de guardar
+            // id_proveedor y documentos, evitando que el save() previo pise el estatus actualizado por procesarDocumento().
+            if ($cotizaciones->tipo_viaje_seleccion !== 'local') {
+                $this->CotizacionesService->confirmarDocumentosForaneo((int) $cotizaciones->id, false);
+                $cotizaciones->refresh();
+            }
 
             $user = Auth::User();
             // Validar si el usuario tiene permiso para capturar/generar Carta Porte (Cliente 2)
@@ -2946,33 +2958,7 @@ $this->CotizacionesService->procesarDocumento(
 
     public static function confirmarDocumentos($cotizacion)
     {
-        try {
-            Log::channel('daily')->info('Maniobra  '.$cotizacion);
-
-            $contenedor = Cotizaciones::join('docum_cotizacion as d', 'cotizaciones.id', '=', 'd.id_cotizacion')
-            ->where('cotizaciones.id', '=', $cotizacion)
-            ->where('estatus', '=', 'Documentos Faltantes')
-            ->orderBy('created_at', 'desc')
-            ->selectRaw('cotizaciones.*, d.num_contenedor,d.doc_eir,doc_ccp ,d.boleta_liberacion,d.doda')
-            ->first();
-            Log::channel('daily')->info('Doda: '.$contenedor->doda.' / liberacion:'.$contenedor->boleta_liberacion);
-
-            if ($contenedor->doda != null && $contenedor->boleta_liberacion != null) {
-                $cotizacion = Cotizaciones::where('id', $cotizacion)->first();
-                $cotizacion->estatus = (is_null($cotizacion->id_proveedor)) ? 'NO ASIGNADA' : 'Pendiente';
-                $cliente = Client::where('id', $cotizacion->id_cliente)->first();
-                $cotizacion->save();
-
-                //$cuentasCorreo = [env('MAIL_NOTIFICATIONS'),Auth::User()->email];
-                //              $cuentasCorreo2 = Correo::where('cotizacion_nueva',1)->get()->pluck('correo')->toArray();
-
-                // Mail::to($cuentasCorreo)->send(new \App\Mail\NotificaCotizacionMail($contenedor,$cliente));
-
-            }
-        } catch (\Throwable $t) {
-            Log::channel('daily')->info('Maniobra no se pudo enviar al admin. id: '.$cotizacion.'. '.$t->getMessage());
-        }
-
+        app(CotizacionesService::class)->confirmarDocumentosForaneo((int) $cotizacion, false);
     }
 
     /**
