@@ -85,6 +85,7 @@ class ReporteriaService
             'dc.id as id_docum_cotizacion',
             'a.id_camion',
             'dc.num_contenedor',
+            'c.peso_contenedor',
             'cl.nombre as cliente',
             'op.nombre as Operador',
             'a.sueldo_viaje',
@@ -186,6 +187,7 @@ class ReporteriaService
             }
 
             $contenedor = $d->num_contenedor;
+            $pesoContenedor = (float) ($d->peso_contenedor ?? 0);
 
             if (!is_null($d->referencia_full)) {
                 $secundaria = Cotizaciones::where('referencia_full', $d->referencia_full)
@@ -195,6 +197,7 @@ class ReporteriaService
 
                 if ($secundaria && $secundaria->DocCotizacion) {
                     $contenedor .= ' / ' . $secundaria->DocCotizacion->num_contenedor;
+                    $pesoContenedor += (float) ($secundaria->peso_contenedor ?? 0);
                 }
             }
 
@@ -223,6 +226,7 @@ class ReporteriaService
             $Columns = [
                 "idCotizacion" => (int) $d->id_cotizacion,
                 "numContenedor" => $contenedor,
+                "pesoContenedor" => round($pesoContenedor, 2),
                 "cliente" => $d->cliente,
                 "precioViaje" => (float) $d->total,
                 "transportadoPor" => (is_null($d->Proveedor)) ? 'Operador' : 'Proveedor',
