@@ -469,11 +469,11 @@ function getClientes(clienteId, subclienteid) {
 function validateFormFields() {
     for (const f of formFields) {
         if (f.field === "numBoleta") {
-            const boletaFile = document.getElementById("BoletaLib")?.files[0];
+            const boletaFile = obtenerArchivoSeleccionado("BoletaLib");
             if (!boletaFile) continue;
         }
         if (f.field === "numDoda") {
-            const dodaFile = document.getElementById("Doda")?.files[0];
+            const dodaFile = obtenerArchivoSeleccionado("Doda");
             if (!dodaFile) continue;
         }
         if (f.field === "terminal_local") {
@@ -634,8 +634,37 @@ function obtenerCotizacionIdActual() {
     return (
         window.currentCotizacionId ||
         document.getElementById("cotizacionCreate")?.dataset?.cotizacionId ||
-        localStorage.getItem("cotizacionId") ||
         null
+    );
+}
+
+function toggleBotonesGuardadoLocal(cargando, textoNormal) {
+    const $btnGuardar = $("#solicitarservicio");
+    const $btnContinuar = $("#btnContinuar");
+    if (cargando) {
+        $btnGuardar.prop("disabled", true).data("texto-original", $btnGuardar.text()).text("Guardando...");
+        $btnContinuar.prop("disabled", true);
+    } else {
+        $btnGuardar.prop("disabled", false).text(textoNormal || $btnGuardar.data("texto-original") || "Actualizar local");
+        $btnContinuar.prop("disabled", false);
+    }
+}
+
+function resolverMensajeErrorAjaxLocal(err, fallback) {
+    if (err?.status === 413) {
+        return "Los archivos adjuntos superan el tamaño máximo permitido por el servidor. Comprima los PDF o súbalos uno por uno.";
+    }
+    if (err?.status === 419 || err?.status === 401) {
+        return "Tu sesión expiró. Recarga la página e inicia sesión nuevamente para guardar y subir los documentos.";
+    }
+    if (err?.status === 0) {
+        return "Se perdió la conexión con el servidor. Verifique su internet e inténtelo nuevamente.";
+    }
+    return (
+        err?.responseJSON?.error ||
+        err?.responseJSON?.message ||
+        err?.responseJSON?.Mensaje ||
+        fallback
     );
 }
 
@@ -691,6 +720,8 @@ function guardarCotizacionLocal() {
         formData.append(campo, data[campo] ?? "");
     }
 
+    toggleBotonesGuardadoLocal(true);
+
     return $.ajax({
         url: COTIZACION_URL,
         method: "POST",
@@ -718,10 +749,15 @@ function guardarCotizacionLocal() {
                 return;
             }
 
-            // Guardamos ID para subir archivos
-            window.cotLocalId = res.cotizacion_id || res.id;
-            window.currentCotizacionId = res.cotizacion_id || res.id;
+            // Guardamos ID en la pestaña actual para subir archivos (sin contaminar otras pestañas vía localStorage)
+            const idGuardado = res.cotizacion_id || res.id;
+            window.cotLocalId = idGuardado;
+            window.currentCotizacionId = idGuardado;
             window.currentNumContenedor = res.num_contenedor;
+            const formEl = document.getElementById("cotizacionCreate");
+            if (formEl && idGuardado) {
+                formEl.dataset.cotizacionId = String(idGuardado);
+            }
 
             $("#noticeFileUploader").addClass("d-none");
             $("#fileUploaderContainer").removeClass("d-none");
@@ -731,8 +767,6 @@ function guardarCotizacionLocal() {
                 title: "Guardado correctamente",
                 text: "Ahora puede adjuntar los documentos.",
             });
-            localStorage.setItem("cotizacionId", res.cotizacion_id);
-            localStorage.setItem("numContenedor", res.num_contenedor);
 
             setTimeout(() => {
                 initFileUploader();
@@ -740,8 +774,11 @@ function guardarCotizacionLocal() {
         },
         error: function (err) {
             console.error(err);
-            const msg = err.responseJSON?.message || err.responseJSON?.Mensaje || "Error al guardar la solicitud local";
+            const msg = resolverMensajeErrorAjaxLocal(err, "Error al guardar la solicitud local");
             Swal.fire("Error", msg, "error");
+        },
+        complete: function () {
+            toggleBotonesGuardadoLocal(false);
         },
     });
 }
@@ -767,6 +804,7 @@ function updateCotizacion(id) {
     }
 
     const url = `/cotizaciones/single/update-local/${cotizacionId}`;
+    toggleBotonesGuardadoLocal(true);
 
     $.ajax({
         url: url,
@@ -795,7 +833,7 @@ function updateCotizacion(id) {
                 return;
             }
 
-            // Guardar ID de la cotización
+            // Guardar ID de la cotización en la pestaña actual (sin usar localStorage compartido)
             const idDocumento = res.docum_cotizacion_id || res.id;
             const idCotizacionRespuesta = Number(res.cotizacion_id);
             const idCotizacion =
@@ -806,20 +844,28 @@ function updateCotizacion(id) {
             window.cotLocalId = idDocumento || idCotizacion || null;
             window.currentCotizacionId = idCotizacion;
             window.currentNumContenedor = res.num_contenedor;
-            localStorage.setItem("cotizacionId", String(idCotizacion));
-            if (res.num_contenedor) {
-                localStorage.setItem("numContenedor", res.num_contenedor);
+            const formEl = document.getElementById("cotizacionCreate");
+            if (formEl) {
+                formEl.dataset.cotizacionId = String(idCotizacion);
             }
 
             // Mostrar file uploader
             $("#noticeFileUploader").addClass("d-none");
             $("#fileUploaderContainer").removeClass("d-none");
 
-            Swal.fire({
-                icon: "success",
-                title: "Actualizado correctamente",
-                text: "Ahora puede adjuntar los documentos.",
-            });
+            if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+                Swal.fire({
+                    icon: "warning",
+                    title: "Actualizado con observaciones",
+                    text: res.warnings.join(" "),
+                });
+            } else {
+                Swal.fire({
+                    icon: "success",
+                    title: "Actualizado correctamente",
+                    text: "Los datos y documentos se guardaron correctamente.",
+                });
+            }
             if (typeof reinicializarFileUploader === "function") {
                 reinicializarFileUploader()
                     .then(() => limpiarEstadoDocumentos())
@@ -833,8 +879,11 @@ function updateCotizacion(id) {
         },
         error: function (err) {
             console.error(err);
-            const msg = err.responseJSON?.message || err.responseJSON?.Mensaje || "Error al guardar la solicitud local";
+            const msg = resolverMensajeErrorAjaxLocal(err, "Error al guardar la solicitud local");
             Swal.fire("Error", msg, "error");
+        },
+        complete: function () {
+            toggleBotonesGuardadoLocal(false);
         },
     });
 }

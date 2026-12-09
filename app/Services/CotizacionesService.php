@@ -1263,7 +1263,8 @@ class CotizacionesService
     public function procesarDocumento($file, int $cotizacionId, int $idDoc, string $tipo, ?string $folio = null): void
     {
         if (!$file || !$file->isValid()) {
-            throw new \RuntimeException('El archivo del documento no se recibió correctamente.');
+            $detalle = ($file instanceof \Illuminate\Http\UploadedFile) ? $file->getErrorMessage() : 'Archivo inválido o incompleto.';
+            throw new \RuntimeException("El archivo del documento ({$tipo}) no se recibió correctamente: {$detalle}");
         }
 
         $cotizacion = Cotizaciones::findOrFail($cotizacionId);
@@ -1302,23 +1303,31 @@ class CotizacionesService
         }
         $doc->save();
 
-        if ($cotizacion->tipo_viaje_seleccion === 'local') {
-            $this->confirmarDocumentosLocal($cotizacionId);
-        } elseif ($esCliente) {
-            if (!empty($cotizacion->cliente?->correo)) {
-                event(new \App\Events\GenericNotificationEvent(
-                    [$cotizacion->cliente->correo],
-                    "Se cargó {$tipo}: {$doc->num_contenedor}",
-                    "Se cargó el documento {$tipo} del contenedor {$doc->num_contenedor}."
-                ));
+        try {
+            if ($cotizacion->tipo_viaje_seleccion === 'local') {
+                $this->confirmarDocumentosLocal($cotizacionId);
+            } elseif ($esCliente) {
+                if (!empty($cotizacion->cliente?->correo)) {
+                    event(new \App\Events\GenericNotificationEvent(
+                        [$cotizacion->cliente->correo],
+                        "Se cargó {$tipo}: {$doc->num_contenedor}",
+                        "Se cargó el documento {$tipo} del contenedor {$doc->num_contenedor}."
+                    ));
+                }
+                event(new \App\Events\ConfirmarDocumentosEvent($cotizacionId));
+                if ($cotizacion->estatus !== 'Documentos Faltantes') {
+                    event(new \App\Events\NotificaNuevoDocumentoEvent($cotizacion, $tipo));
+                }
             }
-            event(new \App\Events\ConfirmarDocumentosEvent($cotizacionId));
-            if ($cotizacion->estatus !== 'Documentos Faltantes') {
-                event(new \App\Events\NotificaNuevoDocumentoEvent($cotizacion, $tipo));
-            }
-        }
 
-        $this->notificarDocumentoSubido($doc->id, $cotizacionId, $nombreArchivo, $esCliente, $folio, $tipo);
+            $this->notificarDocumentoSubido($doc->id, $cotizacionId, $nombreArchivo, $esCliente, $folio, $tipo);
+        } catch (\Throwable $e) {
+            Log::channel('daily')->warning('Documento local guardado pero falló la notificación post-carga.', [
+                'cotizacion_id' => $cotizacionId,
+                'tipo' => $tipo,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     public function notificarDocumentoSubido(int $idDoc, int $cotizacionId, string $nombreArchivo, bool $esCliente, ?string $folio, string $tipo): void
@@ -1493,6 +1502,7 @@ class CotizacionesService
             ];
         });
 
+        $warnings = [];
         foreach ([
             'boleta_liberacion_file' => ['BoletaLib', $data['numBoleta'] ?? null],
             'doda_file' => ['Doda', $data['numDoda'] ?? null],
@@ -1500,15 +1510,26 @@ class CotizacionesService
         ] as $campoArchivo => [$tipoDocumento, $folio]) {
             $archivo = $data[$campoArchivo] ?? null;
             if ($archivo instanceof \Illuminate\Http\UploadedFile) {
-                $this->procesarDocumento(
-                    $archivo,
-                    (int) $resultado['cotizacion_id'],
-                    (int) $resultado['docum_cotizacion_id'],
-                    $tipoDocumento,
-                    $folio
-                );
+                try {
+                    $this->procesarDocumento(
+                        $archivo,
+                        (int) $resultado['cotizacion_id'],
+                        (int) $resultado['docum_cotizacion_id'],
+                        $tipoDocumento,
+                        $folio
+                    );
+                } catch (\Throwable $e) {
+                    Log::channel('daily')->warning('Error procesando documento en singleUpdateLocal.', [
+                        'cotizacion_id' => $resultado['cotizacion_id'],
+                        'tipo' => $tipoDocumento,
+                        'error' => $e->getMessage(),
+                    ]);
+                    $warnings[] = $e->getMessage();
+                }
             }
         }
+
+        $resultado['warnings'] = $warnings;
 
         return $resultado;
     }

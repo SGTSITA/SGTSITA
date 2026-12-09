@@ -60,7 +60,7 @@
                                             <label
                                                 class="btn btn-outline btn-outline-dashed btn-active-light-primary w-100 p-4">
                                                 <input type="radio" class="btn-check CheckTypeFile"
-                                                    name="CheckTypeFile" value="CartaPorte" id="btnBoletaPatio" />
+                                                    name="CheckTypeFile" value="BoletaPatio" id="btnBoletaPatio" />
                                                 <span class="fw-bold fs-4">Boleta Patio</span>
                                             </label>
                                         </div>

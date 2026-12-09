@@ -5,7 +5,7 @@ var _token = document
     .querySelector('meta[name="csrf-token"]')
     .getAttribute("content");
 
-var [BoletaLib, Doda, CartaPorte, PreAlta] = [
+var [BoletaLib, Doda, CartaPorte, PreAlta, BoletaPatio] = [
     {
         opcion: "BoletaLib",
         titulo: "Boleta de Liberación",
@@ -14,40 +14,60 @@ var [BoletaLib, Doda, CartaPorte, PreAlta] = [
     { opcion: "Doda", titulo: "DODA", agGrid: "DODA" },
     { opcion: "CartaPorte", titulo: "Carta Porte", agGrid: "CartaPorte" },
     { opcion: "PreAlta", titulo: "Pre Alta", agGrid: "PreAlta" },
+    { opcion: "BoletaPatio", titulo: "Boleta de Patio", agGrid: "BoletaPatio" },
 ];
 
 let fileSettings = BoletaLib;
 
-let fileCartaPorte = document.querySelector("#fileCartaPorte");
-let btnFileCartaPorte = document.querySelector("#btnFileCartaPorte");
-let btnFileDODA = document.querySelector("#btnFileDODA");
-let btnFileBoletaLiberacion = document.querySelector(
-    "#btnFileBoletaLiberacion",
-);
-let btnPreAlta = document.querySelector("#btnFilePrealta");
+function obtenerConfigDocumentoSeleccionado() {
+    const checked = document.querySelector(".CheckTypeFile:checked");
+    if (!checked) {
+        return fileSettings || BoletaLib;
+    }
 
-if (btnFileCartaPorte) {
-    btnFileCartaPorte.addEventListener("click", () => {
-        fileSettings = CartaPorte;
-    });
-}
-if (btnFileDODA) {
-    btnFileDODA.addEventListener("click", () => {
-        fileSettings = Doda;
-    });
+    if (checked.id === "btnBoletaPatio" || checked.value === "BoletaPatio") {
+        return BoletaPatio;
+    }
+    if (checked.id === "btnFileDODA" || checked.value === "DODA") {
+        return Doda;
+    }
+    if (checked.id === "btnFileCartaPorte" || checked.value === "CartaPorte") {
+        return CartaPorte;
+    }
+    if (
+        checked.id === "btnFilePrealta" ||
+        checked.value === "Prealta" ||
+        checked.value === "PreAlta"
+    ) {
+        return PreAlta;
+    }
+    return BoletaLib;
 }
 
-if (btnFileBoletaLiberacion) {
-    btnFileBoletaLiberacion.addEventListener("click", () => {
-        fileSettings = BoletaLib;
-    });
+function obtenerContenedorActualModal() {
+    const select = document.getElementById("selectContenedores");
+    if (select && select.value && select.value.trim() !== "") {
+        return select.value.trim();
+    }
+    const title = document.getElementById("titleFileUploader");
+    if (title && title.textContent && title.textContent.trim() !== "") {
+        return title.textContent.trim();
+    }
+    const tag = document.getElementById("numContenedor");
+    if (tag && tag.textContent && tag.textContent.trim() !== "") {
+        return tag.textContent.trim().split(/\s+/)[0];
+    }
+    if (window.currentNumContenedor && String(window.currentNumContenedor).trim() !== "") {
+        return String(window.currentNumContenedor).trim();
+    }
+    return (localStorage.getItem("numContenedor") || "").trim();
 }
 
-if (btnPreAlta) {
-    btnPreAlta.addEventListener("click", () => {
-        fileSettings = PreAlta;
+document.querySelectorAll(".CheckTypeFile").forEach((radio) => {
+    radio.addEventListener("change", () => {
+        fileSettings = obtenerConfigDocumentoSeleccionado();
     });
-}
+});
 
 function getSubClientes() {
     var clienteId = $(this).val();
@@ -71,7 +91,8 @@ function getSubClientes() {
 }
 
 function getUploadConfig() {
-    let currentContenedor = localStorage.getItem("numContenedor");
+    fileSettings = obtenerConfigDocumentoSeleccionado();
+    let currentContenedor = obtenerContenedorActualModal();
     return {
         url: "/contenedores/files/upload",
         data: {
@@ -86,6 +107,17 @@ function getUploadConfig() {
         start: true,
         synchron: true,
         beforeSend: function (item, listEl, parentEl, newInputEl, inputEl) {
+            fileSettings = obtenerConfigDocumentoSeleccionado();
+            const currentCont = obtenerContenedorActualModal();
+            if (!currentCont) {
+                Swal.fire(
+                    "Contenedor no identificado",
+                    "No se pudo identificar el número de contenedor. Recargue la página e inténtelo de nuevo.",
+                    "warning",
+                );
+                return false;
+            }
+
             let folioInput = document.getElementById("inputFolio");
             let container = document.getElementById("containerFolio");
 
@@ -94,7 +126,9 @@ function getUploadConfig() {
 
                 if (!folio) {
                     Swal.fire(
+                        "Folio requerido",
                         "Debe ingresar el folio antes de subir el archivo",
+                        "warning",
                     );
                     setTimeout(() => {
                         adjuntarDocumentos();
@@ -103,13 +137,14 @@ function getUploadConfig() {
                 }
             }
 
-            // Sincronizar datos dinámicos justo antes del envío
+            // Sincronizar datos dinámicos justo antes del envío (siempre desde el DOM de esta pestaña)
             if (item && item.upload && item.upload.data) {
                 item.upload.data.urlRepo = fileSettings.opcion;
-                item.upload.data.numContenedor = localStorage.getItem("numContenedor");
+                item.upload.data.numContenedor = currentCont;
                 item.upload.data.tipo_documento = document.querySelector(".CheckTypeFile:checked")?.value;
                 item.upload.data.folio = document.getElementById("inputFolio")?.value;
-                item.upload.data._token = _token;
+                item.upload.data._token =
+                    document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || _token;
             }
 
             return true;
@@ -132,8 +167,16 @@ function getUploadConfig() {
 
             // if warnings
             if (data.hasWarnings) {
-                for (var warning in data.warnings) {
-                    alert(data.warnings[warning]);
+                const warnings = Array.isArray(data.warnings)
+                    ? data.warnings
+                    : Object.values(data.warnings || {});
+                const warningMsg =
+                    warnings.filter(Boolean).join("\n") ||
+                    "No se pudo procesar el archivo seleccionado.";
+                if (typeof Swal !== "undefined") {
+                    Swal.fire("No se pudo cargar el archivo", warningMsg, "warning");
+                } else {
+                    alert(warningMsg);
                 }
 
                 item.html
@@ -149,6 +192,9 @@ function getUploadConfig() {
                 item.html.find(".progress-bar2").fadeOut(400);
             }, 400);
 
+            const activeSettings = obtenerConfigDocumentoSeleccionado();
+            let cNum = obtenerContenedorActualModal();
+
             let gridApi = null;
             if (typeof apiGrid !== "undefined" && apiGrid) {
                 gridApi = apiGrid;
@@ -157,15 +203,14 @@ function getUploadConfig() {
             }
             if (gridApi) {
                 let dataGrid = gridApi.getGridOption("rowData");
-                let cNum = localStorage.getItem("numContenedor");
                 var rowIndex = dataGrid.findIndex(
                     (d) => d.NumContenedor == cNum,
                 );
 
-                const colId = fileSettings.agGrid;
+                const colId = activeSettings.agGrid;
                 const rowNode = gridApi.getDisplayedRowAtIndex(rowIndex);
 
-                if (rowNode) {
+                if (rowNode && colId) {
                     rowNode.setDataValue(colId, true);
                 }
             }
@@ -189,8 +234,8 @@ function getUploadConfig() {
             };
 
             toastr.success(
-                `Se cargó el archivo correctamente en el contenedor ${fileSettings.titulo}`,
-                `${fileSettings.titulo}: Carga Exitosa`,
+                `Se cargó el archivo correctamente en el contenedor ${cNum}`,
+                `${activeSettings.titulo}: Carga Exitosa`,
             );
 
             let folioInput = document.getElementById("inputFolio");
@@ -199,9 +244,8 @@ function getUploadConfig() {
             }
 
             // Actualizar documentos en memoria si existe docsData
-            let cNum = localStorage.getItem("numContenedor");
             if (typeof docsData !== "undefined" && cNum && typeof fetch === "function") {
-                fetch(`/viajes/file-manager/get-file-list/${cNum}`)
+                fetch(`/viajes/file-manager/get-file-list/${encodeURIComponent(cNum)}?portal=cliente`)
                     .then(response => response.json())
                     .then(json => {
                         if (json && json.data) {
@@ -215,7 +259,7 @@ function getUploadConfig() {
                     .catch(err => console.log(err));
             }
         },
-        onError: function (item) {
+        onError: function (item, listEl, parentEl, newInputEl, inputEl, jqXHR, textStatus, errorThrown) {
             var progressBar = item.html.find(".progress-bar2");
 
             if (progressBar.length) {
@@ -234,6 +278,27 @@ function getUploadConfig() {
                           '<button type="button" class="fileuploader-action fileuploader-action-retry" title="Retry"><i class="fileuploader-icon-retry"></i></button>',
                       )
                 : null;
+
+            if (item.upload.status === "cancelled" || !jqXHR) {
+                return;
+            }
+
+            let errorMsg = "Ocurrió un error al subir el archivo. Inténtelo de nuevo.";
+            if (jqXHR.status === 413) {
+                errorMsg = "El archivo es demasiado pesado para el servidor. Comprima el PDF o reduzca su tamaño e inténtelo de nuevo.";
+            } else if (jqXHR.status === 419 || jqXHR.status === 401) {
+                errorMsg = "Tu sesión expiró. Recarga la página e inicia sesión de nuevo para subir el archivo.";
+            } else if (jqXHR.responseJSON?.message || jqXHR.responseJSON?.error) {
+                errorMsg = jqXHR.responseJSON.message || jqXHR.responseJSON.error;
+            } else if (jqXHR.status === 0) {
+                errorMsg = "Se perdió la conexión al subir el archivo. Verifique su internet e inténtelo nuevamente.";
+            }
+
+            if (typeof Swal !== "undefined") {
+                Swal.fire("Error al subir documento", errorMsg, "error");
+            } else if (typeof toastr !== "undefined") {
+                toastr.error(errorMsg, "Error al subir documento");
+            }
         },
         onProgress: function (data, item) {
             var progressBar = item.html.find(".progress-bar2");
