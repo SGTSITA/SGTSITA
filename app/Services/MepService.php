@@ -433,7 +433,7 @@ class MepService
                 'e.credenciales_gps',
                 'e.user_id',
                 'e.id_empresa',
-                DB::raw("COALESCE(NULLIF(gps_company.url_conexion, ''), gps_company.url) as tipogps")
+                DB::raw("COALESCE(NULLIF(gps_company.identifier, ''), NULLIF(gps_company.url_conexion, ''), gps_company.url) as tipogps")
             )
             ->whereIn('e.id', $equiposIds)
             ->get();

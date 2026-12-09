@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Cotizaciones;
 use App\Models\DocumCotizacion;
+use App\Models\GpsCompany;
 use Illuminate\Support\Facades\Http;
 use App\Traits\GlobalGpsTrait as GlobalGps;
 use App\Traits\SkyAngelGpsTrait as SkyAngel;
@@ -315,7 +316,7 @@ private function resolverDispositivoEquipo(int $idEquipo, string $tipo): array
             'equipos.placas',
             'equipos.usar_config_global',
             'equipos.gps_company_id',
-            'gps_company.url_conexion as tipoGps',
+            DB::raw("COALESCE(NULLIF(gps_company.identifier, ''), gps_company.url_conexion) as tipoGps"),
             'equipos.id_empresa',
             DB::raw("COALESCE(proveedores.rfc, empresas.rfc) as RFC"),
             DB::raw("
@@ -402,7 +403,7 @@ private function obtenerAsignacionContenedor(int $idContenedor): ?object
             'equipos.modelo',
             'equipos.placas',
             'equipos.usar_config_global',
-            'gps_company.url_conexion as tipoGps',
+            DB::raw("COALESCE(NULLIF(gps_company.identifier, ''), gps_company.url_conexion) as tipoGps"),
             'gps_company.id as gps_company_id',
 
             // Chasis A
@@ -411,7 +412,7 @@ private function obtenerAsignacionContenedor(int $idContenedor): ?object
             'eq_chasis.placas as placas_chasis',
             'eq_chasis.usar_config_global as usar_config_global_chasis',
             'eq_chasis.gps_company_id as gps_company_id_chasis',
-            'gps_company_chasis.url_conexion as tipoGps_chasis',
+            DB::raw("COALESCE(NULLIF(gps_company_chasis.identifier, ''), gps_company_chasis.url_conexion) as tipoGps_chasis"),
 
             // Chasis B
             'eq_chasis_b.imei as imei_chasis_b',
@@ -419,7 +420,7 @@ private function obtenerAsignacionContenedor(int $idContenedor): ?object
             'eq_chasis_b.placas as placas_chasis_b',
             'eq_chasis_b.usar_config_global as usar_config_global_chasis_b',
             'eq_chasis_b.gps_company_id as gps_company_id_chasis_b',
-            'gps_company_chasis_b.url_conexion as tipoGps_chasis_b',
+            DB::raw("COALESCE(NULLIF(gps_company_chasis_b.identifier, ''), gps_company_chasis_b.url_conexion) as tipoGps_chasis_b"),
 
             DB::raw("CASE WHEN asignaciones.id_proveedor IS NULL THEN asignaciones.id_operador ELSE asignaciones.id_proveedor END as beneficiario_id"),
             DB::raw("CASE WHEN asignaciones.id_proveedor IS NULL THEN 'Propio' ELSE 'Subcontratado' END as tipo_contrato")
@@ -640,7 +641,7 @@ private function consultarGpsPorGrupos(array $grupos): array
     ]);
 
     foreach ($grupos as $grupo) {
-        if ($grupo['tipoGps'] === 'https://open.iopgps.com') {
+        if (GpsCompany::resolveIdentifier($grupo['tipoGps'] ?? null) === GpsCompany::IDENTIFIER_GLOBAL) {
             $gruposGlobal[] = $grupo;
             log::info('RASTREO GRUPO GLOBAL GPS fff', [
                 'grupo' => $grupo,
@@ -663,41 +664,40 @@ private function consultarGpsPorGrupos(array $grupos): array
 
     foreach ($gruposOtros as $grupo) {
         $tipoGps = $grupo['tipoGps'];
+        $provider = GpsCompany::resolveIdentifier($tipoGps);
         $credenciales = $grupo['credenciales'];
         $items = $grupo['items'];
 
-        switch ($tipoGps) {
-            case 'http://sta.skyangel.com.mx:8085/api/tracks/v1':
+        switch ($provider) {
+            case GpsCompany::IDENTIFIER_SKYANGEL:
                 $resultados = array_merge($resultados, $this->consultarSkyAngelGrupo($items, $credenciales));
                 break;
 
-            case 'https://gpsv7.com/php/wialon_data.php':
+            case GpsCompany::IDENTIFIER_WIALON:
                 $resultados = array_merge($resultados, $this->consultarWialonGrupo($items, $credenciales));
                 break;
 
-            case 'https://www.tracksolidpro.com':
+            case GpsCompany::IDENTIFIER_JIMI:
                 $resultados = array_merge($resultados, $this->consultarJimiGrupo($items, $credenciales));
                 break;
 
-            case 'https://alxdevelopments.com':
+            case GpsCompany::IDENTIFIER_LEGO:
                 $resultados = array_merge($resultados, $this->consultarLegoGrupo($items, $credenciales));
                 break;
 
-            case 'https://gpstracker.mx':
+            case GpsCompany::IDENTIFIER_TRACKER_MX:
                 $resultados = array_merge($resultados, $this->consultarGpsTrackerMxGrupo($items, $credenciales));
                 break;
 
-            case 'Beyond':
-            case 'Beyond Kajivo y h1':
+            case GpsCompany::IDENTIFIER_BEYOND:
                 $resultados = array_merge($resultados, $this->consultarBeyondGrupo($items, $credenciales));
                 break;
 
-            case 'https://www.rastreogps.com/':
+            case GpsCompany::IDENTIFIER_SIS_NAANIX:
                 $resultados = array_merge($resultados, $this->consultarSisGpsGrupo($items, $credenciales));
                 break;
 
-            case 'https://api.3dtracking.net/api/v1.0':
-            case 'https://api.3dtracking.net/api/v1.0/':
+            case GpsCompany::IDENTIFIER_TELCEL:
                 $resultados = array_merge($resultados, $this->consultarTelcelGrupo($items, $credenciales));
                 break;
         }
@@ -1695,9 +1695,11 @@ public function consultarGps(
 
     try {
 
-        switch ($tipoGps) {
+        $provider = GpsCompany::resolveIdentifier($tipoGps);
 
-            case 'https://open.iopgps.com': // ok refactor grupo
+        switch ($provider) {
+
+            case GpsCompany::IDENTIFIER_GLOBAL: // ok refactor grupo
 
                 $data = GlobalGps::getDeviceRealTimeLocation(
                     $imei,
@@ -1724,7 +1726,7 @@ public function consultarGps(
 
             break;
 
-            case 'http://sta.skyangel.com.mx:8085/api/tracks/v1': // ok refactor grupo
+            case GpsCompany::IDENTIFIER_SKYANGEL: // ok refactor grupo
 
                 $accessToken = SkyAngel::getAccessToken(
                     $credenciales['email'] ?? null,
@@ -1764,7 +1766,7 @@ public function consultarGps(
 
             break;
 
-            case 'https://www.tracksolidpro.com': // ok refactor grupo
+            case GpsCompany::IDENTIFIER_JIMI: // ok refactor grupo
 
                 $data = JimiGpsTrait::callGpsApi(
                     'jimi.device.location.get',
@@ -1790,7 +1792,7 @@ public function consultarGps(
 
             break;
 
-            case 'https://alxdevelopments.com':
+            case GpsCompany::IDENTIFIER_LEGO:
 
                 $data = LegoGps::getLocation($credenciales);
 
@@ -1812,7 +1814,7 @@ public function consultarGps(
 
             break;
 
-            case 'https://gpstracker.mx':
+            case GpsCompany::IDENTIFIER_TRACKER_MX:
 
                 $data = GpsTrackerMXTrait::getMutiDevicePosition($credenciales);
 
@@ -1850,7 +1852,7 @@ if ($ubicacionApi) {
 
             break;
 
-            case 'Beyond':
+            case GpsCompany::IDENTIFIER_BEYOND:
 
                 $data = BeyondGPSTrait::getLocation(
                     $credenciales['user'] ?? null,
@@ -1887,7 +1889,7 @@ if ($ubicacionApi) {
 
             break;
 
-            case 'https://gpsv7.com/php/wialon_data.php': // ok refactor grupo
+            case GpsCompany::IDENTIFIER_WIALON: // ok refactor grupo
 
               $data = WialonGpsTrait::getloginLocation(
     $credenciales['token'] ?? null,
@@ -1938,7 +1940,7 @@ if ($ubicacionApi) {
 
             break;
 
-            case 'https://www.rastreogps.com/':
+            case GpsCompany::IDENTIFIER_SIS_NAANIX:
 
                 $idCliente = !empty($credenciales['appkey'])
                     ? $credenciales['appkey']
@@ -1987,8 +1989,7 @@ if ($ubicacionApi) {
 
             break;
 
-            case 'https://api.3dtracking.net/api/v1.0':
-            case 'https://api.3dtracking.net/api/v1.0/':
+            case GpsCompany::IDENTIFIER_TELCEL:
 
                 $resTelcel = $this->consultarTelcelGrupo([
                     [
@@ -2093,7 +2094,7 @@ if ($ubicacionApi) {
                 'equipos.modelo',
                 'equipos.placas',
                 'equipos.usar_config_global',
-                'gps_company.url_conexion as tipoGps',
+                DB::raw("COALESCE(NULLIF(gps_company.identifier, ''), gps_company.url_conexion) as tipoGps"),
                 'gps_company.id as gps_company_id',
 
                 'eq_chasis.imei as imei_chasis',
@@ -2191,7 +2192,7 @@ if ($ubicacionApi) {
                   'equipos.imei',
                   'equipos.id_equipo',
                   'equipos.placas',
-                  'gps_company.url_conexion as tipoGps',
+                  DB::raw("COALESCE(NULLIF(gps_company.identifier, ''), gps_company.url_conexion) as tipoGps"),
                   'equipos.id_empresa',
                   DB::raw("
                     COALESCE(proveedores.rfc,empresas.rfc )
