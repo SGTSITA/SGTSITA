@@ -509,7 +509,7 @@ class ExternosController extends Controller
 
             return [
                 "filePath" => $file,
-                "url" => asset('cotizaciones/cotizacion'.$id.'/'.$file),
+                "url" => asset('cotizaciones/cotizacion'.$id.'/'.rawurlencode($file)),
                 'fileName' => $title,
                 "folder" => $id,
                 'secondaryFileName' => $title.' '.$contenedor,

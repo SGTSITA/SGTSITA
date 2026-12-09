@@ -1285,7 +1285,8 @@ class CotizacionesService
             File::makeDirectory($directorio, 0755, true);
         }
 
-        $extension = preg_replace('/[^a-zA-Z0-9]/', '', $file->getClientOriginalExtension());
+        $extensionOriginal = $file->getClientOriginalExtension() ?: ($file->guessExtension() ?? '');
+        $extension = strtolower((string) preg_replace('/[^a-zA-Z0-9]/', '', $extensionOriginal));
         $nombreArchivo = bin2hex(random_bytes(12)) . ($extension !== '' ? ".{$extension}" : '');
         $file->move($directorio, $nombreArchivo);
 
