@@ -57,15 +57,14 @@ function buildHandsOntableLocal() {
         { data: 6, type: 'numeric', width: 150 }, // TAMAÑO
         { data: 7, type: 'numeric', width: 150 }, // PESO
 
-        // OMITIDAS 8,9,10,11
+        // Índices consecutivos 0..14 alineados 1:1 con getData() y CotizacionesService::storeMultipleLocal
+        { data: 8, type: 'date', dateFormat: 'YYYY-MM-DD', correctFormat: true, width: 155 },
+        { data: 9, type: 'date', dateFormat: 'YYYY-MM-DD', correctFormat: true, width: 140 },
 
-        { data: 12, type: 'date', dateFormat: 'YYYY-MM-DD', correctFormat: true, width: 155 },
-        { data: 13, type: 'date', dateFormat: 'YYYY-MM-DD', correctFormat: true, width: 140 },
-
-        { data: 14, width: 130 }, // BLOQUE
+        { data: 10, width: 130 }, // BLOQUE
 
         {
-            data: 15,
+            data: 11,
             type: 'time',
             timeFormat: 'HH:mm:ss',
             correctFormat: true,
@@ -73,15 +72,15 @@ function buildHandsOntableLocal() {
         },
 
         {
-            data: 16,
+            data: 12,
             type: 'time',
             timeFormat: 'HH:mm:ss',
             correctFormat: true,
             width: 100,
         },
 
-        { data: 17, width: 200 }, // DIRECCIÓN
-        { data: 18, readOnly: true }, // ID
+        { data: 13, width: 200 }, // DIRECCIÓN
+        { data: 14, readOnly: true }, // ID
     ];
 
     let headers = [
@@ -112,8 +111,8 @@ function buildHandsOntableLocal() {
         fixetcolimns = 2;
     }
 
-    // Se quitan las columnas 8–11 porque NO EXISTEN aquí
-    columnasOcultas.push(18);
+    // Ocultar columna visual ID (índice 14 de 0..14)
+    columnasOcultas.push(14);
 
     var config = {
         data: dataLocal,
