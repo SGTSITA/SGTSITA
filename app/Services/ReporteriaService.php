@@ -34,13 +34,18 @@ class ReporteriaService
         $fechaI = Carbon::parse($startDate)->startOfDay();
         $fechaF = Carbon::parse($endDate)->endOfDay();
 
-        // 1. Obtener gastos de unidades (equipos) prorrateados desde las imputaciones del módulo unificado
+        // 1. Obtener únicamente gastos DIFERIDOS de unidades (equipos) prorrateados desde las imputaciones
+        // Los gastos directos/contado de unidad van exclusivamente en "Otros Gastos" (getGastosGeneralesPeriodo)
         $gastosUnidad = DB::table('gasto_imputaciones')
             ->join('gastos', 'gasto_imputaciones.gasto_id', '=', 'gastos.id')
             ->where('gasto_imputaciones.imputable_type', \App\Models\Equipo::class)
             ->where('gastos.id_empresa', $idEmpresa)
             ->whereNull('gastos.deleted_at')
             ->where('gastos.estatus', '!=', 'cancelado')
+            ->where(function ($q) {
+                $q->where('gastos.metodo_imputacion', 'diferido')
+                  ->orWhere('gasto_imputaciones.origen', 'diferido');
+            })
             ->whereBetween('gasto_imputaciones.fecha_imputacion', [$fechaI->format('Y-m-d'), $fechaF->format('Y-m-d')])
             ->when(!empty($idEquipo), function ($q) use ($idEquipo) {
                 $q->where('gasto_imputaciones.imputable_id', $idEquipo);
@@ -251,6 +256,21 @@ class ReporteriaService
             ->where('gastos.estatus', '!=', 'cancelado')
             ->whereIn('gi.tipo_imputacion', ['periodo', 'empresa', 'unidad'])
             ->whereBetween('gi.fecha_imputacion', [$startDate, $endDate])
+            // Excluir gastos diferidos de unidad (ya prorrateados en la columna "Gastos Diferidos" de reporteUtilidad)
+            ->where(function ($q) {
+                $q->where('gi.imputable_type', '!=', \App\Models\Equipo::class)
+                  ->orWhereNull('gi.imputable_type')
+                  ->orWhere(function ($sub) {
+                      $sub->where(function ($m) {
+                              $m->whereNull('gastos.metodo_imputacion')
+                                ->orWhere('gastos.metodo_imputacion', '!=', 'diferido');
+                          })
+                          ->where(function ($o) {
+                              $o->whereNull('gi.origen')
+                                ->orWhere('gi.origen', '!=', 'diferido');
+                          });
+                  });
+            })
             ->select('gastos.*', 'gi.monto_imputado as monto_aplicado', 'gi.fecha_imputacion as fecha_aplicada');
 
         if (!empty($idEquipo)) {

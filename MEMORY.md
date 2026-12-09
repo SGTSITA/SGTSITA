@@ -2,6 +2,8 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Fix Doble Descuento de Gastos Directos de Unidad en Reporte de Resultados (`/reporteria/utilidad`):**
+  - En `app/Services/ReporteriaService.php`: `getContenedorUtilidad()` ahora filtra `$gastosUnidad` (columna `Gastos Diferidos`) estrictamente a `gastos.metodo_imputacion = 'diferido'` o `gasto_imputaciones.origen = 'diferido'`, y `getGastosGeneralesPeriodo()` (`Otros Gastos`) excluye esos diferidos de unidad; así los gastos directos/contado de unidad aparecen solo en `Otros Gastos` y `Utilidad Neta` cuadra exacto con Contabilidad. Validado con `tests/Unit/ReporteUtilidadGastosDiferidosTest.php` (`OK: 1 test, 7 assertions`).
 - **Fix Crítico `PROVISION_VIAJE` (Ingresos por Fletes) en `/cotizaciones/costos-multiple` y `AuditObserver::__old`:**
   - En `app/Observers/AuditObserver.php`: `updating()` adjuntaba `$model->setRelation('__old', ...)` pero `updated()` nunca ejecutaba `$model->unsetRelation('__old')`, provocando que cualquier `$model->refresh()` posterior (en particular dentro de `CotizacionesService::guardarCostosCotizacionMultiple()`) lanzara `RelationNotFoundException: Call to undefined relationship [__old]` y el `catch` silencioso omitiera `contabilizarProvisionViaje()` (dejando sin generar las pólizas de Ingresos por Fletes vs CxC). Corregido en `AuditObserver::updated()` y blindado en `CotizacionesService::guardarCostosCotizacionMultiple()`.
 - **Visibilidad de Bancos en `/bancos/bancosv2` para empresas consolidadas (`SITA` / `H0GlobalConsolidacionSeeder`):**
