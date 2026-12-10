@@ -18,6 +18,62 @@ trait GlobalGpsTrait
         $signature = md5($step2);                  // md5(md5(secret_key) + time)
         return $signature;
     }
+    /**
+     * Resuelve appkey y appid tolerando llaves alternativas (appkey/key, account/apiid) y cadenas vacías.
+     */
+    private static function resolveGlobalCredentials(array $credenciales): array
+    {
+        $rawKey = trim((string) ($credenciales['appkey'] ?? ($credenciales['key'] ?? '')));
+        $rawAppId = trim((string) ($credenciales['account'] ?? ($credenciales['apiid'] ?? '')));
+
+        return [
+            'key'   => $rawKey !== '' ? $rawKey : (string) config('services.globalGps.appkey'),
+            'apiid' => $rawAppId !== '' ? $rawAppId : (string) config('services.globalGps.appid'),
+        ];
+    }
+
+    /**
+     * Detecta si la respuesta de open.iopgps.com indica token expirado o inválido.
+     */
+    private static function isInvalidTokenResponse(?array $json, int $httpStatus): bool
+    {
+        if (in_array($httpStatus, [401, 403], true)) {
+            return true;
+        }
+
+        if (!is_array($json)) {
+            return false;
+        }
+
+        $code = (string) ($json['code'] ?? '');
+        if (in_array($code, ['10002', '10003', '10005', '10006', '401', '403'], true)) {
+            return true;
+        }
+
+        $msg = strtolower((string) ($json['result'] ?? ($json['msg'] ?? ($json['message'] ?? ''))));
+
+        return str_contains($msg, 'token')
+            || str_contains($msg, 'unauth')
+            || str_contains($msg, 'expired');
+    }
+
+    /**
+     * Elimina un token vencido/inválido de Cache y de storage/app/gps_tokens.json.
+     */
+    private static function forgetStoredToken(string $cacheKey): void
+    {
+        Cache::forget($cacheKey);
+
+        $filePath = storage_path('app/gps_tokens.json');
+        if (file_exists($filePath)) {
+            $data = json_decode(@file_get_contents($filePath), true);
+            if (is_array($data) && array_key_exists($cacheKey, $data)) {
+                unset($data[$cacheKey]);
+                @file_put_contents($filePath, json_encode($data));
+            }
+        }
+    }
+
 public static function getManyByCredentialGroups(array $gruposGlobal): array
 {
     $endpointAuth = config('services.globalGps.url_base') . '/api/auth';
@@ -28,10 +84,9 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
     $resultados = [];
 
     foreach ($gruposGlobal as $index => $grupo) {
-        $credenciales = $grupo['credenciales'];
-
-        $key = $credenciales['appkey'] ?? config('services.globalGps.appkey');
-        $apiid = $credenciales['account'] ?? config('services.globalGps.appid');
+        $resolved = self::resolveGlobalCredentials($grupo['credenciales'] ?? []);
+        $key = $resolved['key'];
+        $apiid = $resolved['apiid'];
 
         $tokenCacheKey = 'gps:globalgps:token:' . md5($apiid . '|' . $key);
 
@@ -128,10 +183,10 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
 
     foreach ($gruposGlobal as $index => $grupo) {
         $token = $tokens[$index] ?? null;
-        $credenciales = $grupo['credenciales'];
-
-        $key = $credenciales['appkey'] ?? config('services.globalGps.appkey');
-        $apiid = $credenciales['account'] ?? config('services.globalGps.appid');
+        $resolved = self::resolveGlobalCredentials($grupo['credenciales'] ?? []);
+        $key = $resolved['key'];
+        $apiid = $resolved['apiid'];
+        $tokenCacheKey = 'gps:globalgps:token:' . md5($apiid . '|' . $key);
 
         foreach ($grupo['items'] as $item) {
             $imei = trim($item['imei'] ?? '');
@@ -161,6 +216,9 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
                 'grupo' => $index,
                 'imei' => $imei,
                 'token' => $token,
+                'key' => $key,
+                'apiid' => $apiid,
+                'tokenCacheKey' => $tokenCacheKey,
                 'cacheKey' => $locationCacheKey,
             ];
         }
@@ -182,8 +240,8 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
                         'accessToken' => $info['token'],
                         'Accept' => 'application/json',
                     ])
-                    ->connectTimeout(3)
-                    ->timeout(20)
+                    ->connectTimeout(12)
+                    ->timeout(25)
                     ->get($endpointLocation, [
                         'imei' => $info['imei'],
                     ]);
@@ -192,62 +250,152 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
             return $requests;
         });
 
-foreach ($locationPendientes as $requestKey => $info) {
-    $response = $locationResponses[$requestKey] ?? null;
+        $reintentosPorToken = [];
 
-    if (!$response instanceof \Illuminate\Http\Client\Response) {
-        Log::error('GLOBAL GPS LOCATION POOL EXCEPTION', [
-            'grupo' => $info['grupo'],
-            'imei' => $info['imei'],
-            'message' => $response?->getMessage(),
-        ]);
+        foreach ($locationPendientes as $requestKey => $info) {
+            $response = $locationResponses[$requestKey] ?? null;
 
-        $resultados[$info['grupo']][$info['imei']] = new ApiResponse(
-            success: false,
-            data: null,
-            message: 'Excepción al consultar ubicación Global GPS',
-            status: 500
-        );
+            if (!$response instanceof \Illuminate\Http\Client\Response) {
+                Log::error('GLOBAL GPS LOCATION POOL EXCEPTION', [
+                    'grupo' => $info['grupo'],
+                    'imei' => $info['imei'],
+                    'message' => $response?->getMessage(),
+                ]);
 
-        continue;
-    }
+                $resultados[$info['grupo']][$info['imei']] = new ApiResponse(
+                    success: false,
+                    data: null,
+                    message: 'Tiempo de espera agotado al consultar Global GPS',
+                    status: 504
+                );
 
-    $json = $response->json();
+                continue;
+            }
 
-    $esExitosa = $response->successful()
-        && isset($json['lat'], $json['lng'])
-        && (string)($json['code'] ?? '0') === '0';
+            $json = $response->json();
 
-    if (!$esExitosa) {
-        Log::error('GLOBAL GPS LOCATION POOL ERROR', [
-            'grupo' => $info['grupo'],
-            'imei' => $info['imei'],
-            'status' => $response->status(),
-            'body' => $response->body(),
-        ]);
+            $esExitosa = $response->successful()
+                && isset($json['lat'], $json['lng'])
+                && (string)($json['code'] ?? '0') === '0';
 
-        $resultados[$info['grupo']][$info['imei']] = new ApiResponse(
-            success: false,
-            data: $json,
-            message: 'Error al consultar ubicación Global GPS',
-            status: $response->status()
-        );
+            if (!$esExitosa && self::isInvalidTokenResponse(is_array($json) ? $json : null, $response->status())) {
+                $reintentosPorToken[$requestKey] = $info;
+                continue;
+            }
 
-        continue;
-    }
+            if (!$esExitosa) {
+                Log::error('GLOBAL GPS LOCATION POOL ERROR', [
+                    'grupo' => $info['grupo'],
+                    'imei' => $info['imei'],
+                    'status' => $response->status(),
+                    'body' => $response->body(),
+                ]);
 
-    $apiResponse = new ApiResponse(
-        success: true,
-        data: $json,
-        message: 'Consulta exitosa',
-        status: $response->status()
-    );
+                $detalleApi = is_array($json) ? ($json['result'] ?? ($json['msg'] ?? ($json['message'] ?? null))) : null;
 
-    Cache::put($info['cacheKey'], $apiResponse, now()->addSeconds(30));
+                $resultados[$info['grupo']][$info['imei']] = new ApiResponse(
+                    success: false,
+                    data: $json,
+                    message: $detalleApi ? "Global GPS: {$detalleApi}" : 'Error al consultar ubicación Global GPS',
+                    status: $response->status()
+                );
 
-    $resultados[$info['grupo']][$info['imei']] = $apiResponse;
-}
+                continue;
+            }
 
+            $apiResponse = new ApiResponse(
+                success: true,
+                data: $json,
+                message: 'Consulta exitosa',
+                status: $response->status()
+            );
+
+            Cache::put($info['cacheKey'], $apiResponse, now()->addSeconds(30));
+
+            $resultados[$info['grupo']][$info['imei']] = $apiResponse;
+        }
+
+        // Reintento único automático si el accessToken en caché había expirado o fue invalidado
+        if (!empty($reintentosPorToken)) {
+            $tokensRenovados = [];
+            foreach ($reintentosPorToken as $requestKey => $info) {
+                $tkKey = $info['tokenCacheKey'];
+                if (!array_key_exists($tkKey, $tokensRenovados)) {
+                    self::forgetStoredToken($tkKey);
+                    try {
+                        $tokensRenovados[$tkKey] = self::getAccessToken($info['key'], $info['apiid'], true);
+                    } catch (\Throwable $e) {
+                        $tokensRenovados[$tkKey] = null;
+                    }
+                }
+
+                $nuevoToken = $tokensRenovados[$tkKey];
+                if (!$nuevoToken) {
+                    $resultados[$info['grupo']][$info['imei']] = new ApiResponse(
+                        success: false,
+                        data: null,
+                        message: 'No se pudo renovar token Global GPS',
+                        status: 401
+                    );
+                    continue;
+                }
+
+                try {
+                    $retryResp = Http::withOptions([
+                            'curl' => [CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4],
+                        ])
+                        ->withHeaders([
+                            'accessToken' => $nuevoToken,
+                            'Accept' => 'application/json',
+                        ])
+                        ->connectTimeout(12)
+                        ->timeout(25)
+                        ->get($endpointLocation, ['imei' => $info['imei']]);
+
+                    $retryJson = $retryResp->json();
+                    $retryOk = $retryResp->successful()
+                        && isset($retryJson['lat'], $retryJson['lng'])
+                        && (string)($retryJson['code'] ?? '0') === '0';
+
+                    if ($retryOk) {
+                        $apiResponse = new ApiResponse(
+                            success: true,
+                            data: $retryJson,
+                            message: 'Consulta exitosa',
+                            status: $retryResp->status()
+                        );
+                        Cache::put($info['cacheKey'], $apiResponse, now()->addSeconds(30));
+                        $resultados[$info['grupo']][$info['imei']] = $apiResponse;
+                    } else {
+                        Log::error('GLOBAL GPS LOCATION RETRY ERROR', [
+                            'grupo' => $info['grupo'],
+                            'imei' => $info['imei'],
+                            'status' => $retryResp->status(),
+                            'body' => $retryResp->body(),
+                        ]);
+                        $detalleApi = is_array($retryJson) ? ($retryJson['result'] ?? ($retryJson['msg'] ?? null)) : null;
+                        $resultados[$info['grupo']][$info['imei']] = new ApiResponse(
+                            success: false,
+                            data: $retryJson,
+                            message: $detalleApi ? "Global GPS: {$detalleApi}" : 'Error al consultar ubicación Global GPS',
+                            status: $retryResp->status()
+                        );
+                    }
+                } catch (\Throwable $e) {
+                    Log::error('GLOBAL GPS LOCATION RETRY EXCEPTION', [
+                        'grupo' => $info['grupo'],
+                        'imei' => $info['imei'],
+                        'message' => $e->getMessage(),
+                    ]);
+                    $resultados[$info['grupo']][$info['imei']] = new ApiResponse(
+                        success: false,
+                        data: null,
+                        message: 'Excepción al consultar ubicación Global GPS',
+                        status: 500
+                    );
+                }
+            }
+        }
     }
 
     return $resultados;
@@ -490,7 +638,9 @@ public static function getDeviceRealTimeLocation($imei, $apikey, $idUs)
 
         $response = self::fetchDeviceRealTimeLocation($imei, $apikey, $idUs);
 
-        Cache::put($cacheKey, $response, now()->addSeconds(30));
+        if ($response->success) {
+            Cache::put($cacheKey, $response, now()->addSeconds(30));
+        }
 
         return $response;
     });
@@ -507,17 +657,39 @@ public static function getDeviceRealTimeLocation($imei, $apikey, $idUs)
 
         $accessToken = self::getAccessToken($apikey, $idUs);
 
-        $response = Http::withHeaders([
-                'accessToken' => $accessToken,
+        $response = Http::withOptions([
+                'curl' => [CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4],
             ])
-            ->connectTimeout(3)
-            ->timeout(6)
+            ->withHeaders([
+                'accessToken' => $accessToken,
+                'Accept' => 'application/json',
+            ])
+            ->connectTimeout(12)
+            ->timeout(25)
             ->retry(1, 300)
             ->get($endpoint, [
                 'imei' => $imei,
             ]);
 
-        if ($response->failed()) {
+        $json = $response->json();
+        if (($response->failed() || (string)($json['code'] ?? '0') !== '0') && self::isInvalidTokenResponse(is_array($json) ? $json : null, $response->status())) {
+            $accessToken = self::getAccessToken($apikey, $idUs, true);
+            $response = Http::withOptions([
+                    'curl' => [CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4],
+                ])
+                ->withHeaders([
+                    'accessToken' => $accessToken,
+                    'Accept' => 'application/json',
+                ])
+                ->connectTimeout(12)
+                ->timeout(25)
+                ->get($endpoint, [
+                    'imei' => $imei,
+                ]);
+            $json = $response->json();
+        }
+
+        if ($response->failed() || (string)($json['code'] ?? '0') !== '0' || !isset($json['lat'], $json['lng'])) {
 
             Log::error('GLOBAL GPS LOCATION ERROR', [
                 'endpoint' => $endpoint,
@@ -526,17 +698,19 @@ public static function getDeviceRealTimeLocation($imei, $apikey, $idUs)
                 'body' => $response->body(),
             ]);
 
+            $detalleApi = is_array($json) ? ($json['result'] ?? ($json['msg'] ?? null)) : null;
+
             return new ApiResponse(
                 success: false,
-                data: $response->json(),
-                message: 'Error al consultar ubicación Global GPS',
+                data: $json,
+                message: $detalleApi ? "Global GPS: {$detalleApi}" : 'Error al consultar ubicación Global GPS',
                 status: $response->status()
             );
         }
 
         return new ApiResponse(
             success: true,
-            data: $response->json(),
+            data: $json,
             message: 'Consulta exitosa',
             status: $response->status()
         );

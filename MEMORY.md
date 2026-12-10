@@ -2,6 +2,10 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Fix Resiliencia Global GPS (`app/Traits/GlobalGpsTrait.php`):**
+  - Aumentado `connectTimeout` de `3s` → `12s` y `timeout` a `25s` (con `CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4`) en `/api/device/location` (`getManyByCredentialGroups` y `fetchDeviceRealTimeLocation`), que habían quedado con `3s`/`6s` tras subir solo `/api/auth`.
+  - Agregado reintento único automático con renovación de `accessToken` (`forgetStoredToken` en Cache + `storage/app/gps_tokens.json`) cuando `open.iopgps.com` responde token expirado/inválido (`401`/`403`/`10002`/`10003`/`10005`/`10006`), evitando quedar bloqueado 115 min.
+  - Agregado `resolveGlobalCredentials()` (soporta `appkey`/`key`, `account`/`apiid` y cadenas vacías hacia fallback `.env`), evitado cachear respuestas fallidas en `getDeviceRealTimeLocation()` y propagado el mensaje real de error de la API. Validado con `tests/Unit/GlobalGpsTraitTest.php` (`OK: 2 tests, 6 assertions`).
 - **Fix Transición `Documentos Faltantes` / `NO ASIGNADA` → `Pendiente` al subir documentos o asignar transportista:**
   - Creado método centralizado `CotizacionesService::confirmarDocumentosForaneo()` (reutilizado desde `ExternosController::confirmarDocumentos()` y `CotizacionesController::confirmarDocumentos()`): evalúa cotizaciones foráneas en `['Documentos Faltantes', 'NO ASIGNADA']` con `doda` y `boleta_liberacion` cargados, promoviendo a `'Pendiente'` cuando `(int) id_proveedor > 0` y a `'NO ASIGNADA'` cuando está vacío o en `0` (con envío de correo aislado en `try/catch`).
   - En `CotizacionesController::singleUpdate()`: normalizado `id_transportista` vacío/0 a `null` (evitando guardar `id_proveedor = 0`) e invocada `confirmarDocumentosForaneo()` + `$cotizaciones->refresh()` después de `$cotizaciones->save()` para que el guardado del modelo en memoria nunca pise el cambio de estatus hecho por `procesarDocumento()` y promueva `NO ASIGNADA` → `Pendiente` al asignar transportista. Validado con `tests/Unit/ConfirmarDocumentosForaneoTest.php` (`OK: 1 test, 10 assertions`).
