@@ -596,9 +596,22 @@ public static function getAccessToken($apikey, $idUs, bool $forceRefresh = false
     }
 
     $errorBody = $response->json();
+    $errorCode = is_array($errorBody) ? ($errorBody['code'] ?? null) : null;
+    $errorDetail = is_array($errorBody)
+        ? ($errorBody['result'] ?? ($errorBody['msg'] ?? ($errorBody['message'] ?? null)))
+        : null;
+
     $errorMessage = 'No se pudo obtener el token Global GPS';
-    if (isset($errorBody['code']) && $errorBody['code'] == 10004) {
+    if ((string) $errorCode === '10004') {
         $errorMessage = 'Credenciales de GPS inválidas (AppID o AppKey incorrectos)';
+    } elseif ($errorCode !== null || $errorDetail) {
+        $partes = array_filter([
+            $errorCode !== null ? "Código: {$errorCode}" : null,
+            $errorDetail ? (string) $errorDetail : null,
+        ]);
+        $errorMessage .= ' (' . implode(' - ', $partes) . ')';
+    } elseif (!$response->successful()) {
+        $errorMessage .= ' (HTTP ' . $response->status() . ')';
     }
 
     Log::error('GLOBAL GPS AUTH ERROR', [
