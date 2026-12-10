@@ -79,8 +79,8 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
                     ])
                     ->asJson()
                     ->acceptJson()
-                    ->connectTimeout(10)
-                    ->timeout(20)
+                    ->connectTimeout(15)
+                    ->timeout(25)
                     ->post($endpointAuth, [
                         'appid'     => $auth['apiid'],
                         'time'      => $timestamp,
