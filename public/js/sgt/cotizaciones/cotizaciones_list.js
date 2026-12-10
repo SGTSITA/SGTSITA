@@ -136,12 +136,19 @@ document.addEventListener("DOMContentLoaded", function () {
             filter: true,
             width: 230,
             minWidth: 215,
+            autoHeight: true,
+            wrapText: true,
             cellRenderer: (params) => {
                 if (!params.value) return '';
-                const escaped = String(params.value).replace(/'/g, "\\'");
+                const raw = String(params.value).trim();
+                const escaped = raw.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+                const esFull = params.data && params.data.tipo === "Full";
+                const displayHtml = esFull
+                    ? raw.split(/\s+/).filter(Boolean).join("<br>")
+                    : raw;
                 return `
-                    <div class="d-flex align-items-center justify-content-between w-100 text-nowrap">
-                        <span class="me-2 text-nowrap fw-semibold">${params.value}</span>
+                    <div class="d-flex align-items-center justify-content-between w-100 py-1" style="gap: 6px; overflow: hidden;">
+                        <span class="fw-semibold" style="flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.35;">${displayHtml}</span>
                         <button type="button" class="btn btn-xs btn-link text-primary p-0 m-0 border-0 flex-shrink-0" 
                                 onclick="copiarTextoAlPortapapeles(event, '${escaped}')" 
                                 title="Copiar contenedor">
@@ -152,9 +159,11 @@ document.addEventListener("DOMContentLoaded", function () {
             },
             cellStyle: (params) => {
                 const styles = {
-                    "white-space": "nowrap",
+                    "white-space": "normal",
+                    "line-height": "1.35",
                     "display": "flex",
                     "align-items": "center",
+                    "overflow": "hidden",
                 };
 
                 // Si la cotización es tipo "Full", aplicar fondo
