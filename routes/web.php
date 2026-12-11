@@ -910,6 +910,15 @@ Route::get('/admin/auditoria-data/export-excel', [App\Http\Controllers\Auditoria
     Route::delete('/gps/{id}', [App\Http\Controllers\GpsCompanyController::class, 'destroy']);
     Route::post('/gps/restore/{id}', [App\Http\Controllers\GpsCompanyController::class, 'restore']);
 
+    // Panel de Administración y Diagnóstico GPS (SDD-035, exclusivo es_admin === 1)
+    Route::prefix('admin/gps-monitor')->group(function () {
+        Route::get('/', [App\Http\Controllers\GpsAdminController::class, 'index'])->name('admin.gps.monitor');
+        Route::get('/data', [App\Http\Controllers\GpsAdminController::class, 'data'])->name('admin.gps.monitor.data');
+        Route::post('/probar-conexion', [App\Http\Controllers\GpsAdminController::class, 'probarConexion'])->name('admin.gps.monitor.probar');
+        Route::get('/logs', [App\Http\Controllers\GpsAdminController::class, 'logs'])->name('admin.gps.monitor.logs');
+        Route::post('/limpiar-cooldown', [App\Http\Controllers\GpsAdminController::class, 'limpiarCooldown'])->name('admin.gps.monitor.limpiar_cooldown');
+    });
+
 
     Route::get('/contactos', [App\Http\Controllers\ContactoController::class, 'index'])->name('contactos.index');
     Route::get('/contactos/create', [App\Http\Controllers\ContactoController::class, 'create'])->name('contactos.create');

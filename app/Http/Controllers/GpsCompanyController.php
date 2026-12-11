@@ -335,8 +335,13 @@ class GpsCompanyController extends Controller
          }
 
         foreach ($proveedorIds as $proveedorId) {
+            $prov = Proveedor::find($proveedorId);
+            if (!$prov) {
+                continue;
+            }
 
-            $empresaIdProv = Proveedor::find($proveedorId)->empresa()->value('id');
+            $empresaIdProv = $prov->empresa()->value('id')
+                ?? ($prov->id_empresa ?: ($empresaId ?: 0));
 
             GpsCompanyProveedor::updateOrCreate(
                 [
@@ -351,7 +356,6 @@ class GpsCompanyController extends Controller
                     'estado' => 1
                 ]
             );
-
         }
         // $config = GpsCompanyProveedor::updateOrCreate(
         //     [

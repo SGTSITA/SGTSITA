@@ -2,6 +2,11 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Spec 035 (Panel de Administración y Diagnóstico GPS — `/admin/gps-monitor`):**
+  - Creado `app/Services/GpsAdminService.php`, `app/Http/Requests/ProbarConexionGpsRequest.php` y Thin Controller `app/Http/Controllers/GpsAdminController.php` (exclusivo `es_admin === 1`, `403` para no-admins).
+  - Rutas `/admin/gps-monitor/*` en `routes/web.php` y enlace **Configuraciones → Administrar GPS** en `resources/views/layouts/sidebar.blade.php`.
+  - Vista Metronic `resources/views/admin/gps_monitor/index.blade.php` + `public/js/sgt/admin/gps-monitor.js`: KPIs (incluyendo estado rate-limit/cooldown de Global GPS con botón limpiar cooldown), filtros por `gps_company`/estado/buscador, pestañas de **Cuentas Globales (`/gps/setup`)**, **Equipos Personalizados (`/equipos-gps/index`)** y **Logs GPS en Vivo** (lectura eficiente desde el final del archivo máx. 2 MB con enmascaramiento de secretos), y modal de prueba de conexión en tiempo real con latencia `ms`, coordenadas y JSON sanitizado.
+  - En `GpsCompanyController::setConfig()`: agregado respaldo `$prov->id_empresa ?: ($empresaId ?: 0)` cuando `Empresas` Global Scope (`estatus = 1`) filtra empresas inactivas. Validado con `tests/Feature/GpsAdminMonitorTest.php` (`OK: 4 tests, 43 assertions`).
 - **Fix Resiliencia y Rate-Limit Global GPS (`app/Traits/GlobalGpsTrait.php`):**
   - Respeta límites oficiales de `open.iopgps.com` por IP: guard local global para `/api/auth` (máx. 2 req / 65s entre todas las cuentas + cooldown de 60s ante timeout `cURL 28` y sin `retry` duplicado en `/api/auth`), consulta caché de ubicación (`60s` TTL) **antes** de solicitar `/api/auth` (0 hits si ya están en caché) y divide `Http::pool()` de `/api/device/location` en bloques de 7 IMEIs cada `1.1s` (< 10 req/s).
   - Aumentado `connectTimeout` de `3s` → `12s` y `timeout` a `25s` (con `CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4`), reintento único automático con renovación de `accessToken` (`forgetStoredToken` en Cache + `storage/app/gps_tokens.json`) ante token expirado/inválido (`401`/`403`/`10002`/`10003`/`10005`/`10006`), `resolveGlobalCredentials()`, propagación de código/detalle real de error y `try/catch` en `GpsCompanyController::setConfig()`. Validado con `tests/Unit/GlobalGpsTraitTest.php` (`OK: 4 tests, 13 assertions`).
