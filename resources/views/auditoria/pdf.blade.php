@@ -132,7 +132,7 @@
 
         <tr>
             <td><b>Modelo:</b></td>
-            <td>{{ $data['modelo'] }} #{{ $data['modelo_id'] }}</td>
+            <td>{{ !empty($data['modelo_label']) ? $data['modelo_label'] : $data['modelo'] }} #{{ $data['modelo_id'] }}</td>
 
             <td><b>Usuario:</b></td>
             <td>{{ $data['usuario'] }}</td>

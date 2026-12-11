@@ -16,6 +16,8 @@ use App\Traits\BeyondGPSTrait;
 use App\Traits\WialonGpsTrait;
 use App\Traits\GlobalGpsTrait;
 use App\Traits\SISGPSTrait;
+use App\Traits\NaanixGPSTrait;
+use App\Traits\TelcelGpsTrait;
 use App\Traits\SkyAngelGpsTrait as SkyAngel;
 use App\Models\Equipo;
 use App\Models\Proveedor;
@@ -23,6 +25,25 @@ use Illuminate\Support\Facades\Log;
 
 class GpsCompanyController extends Controller
 {
+    public function __construct()
+    {
+        $this->middleware(function ($request, $next) {
+            $user = auth()->user();
+            if (
+                !$user
+                || (
+                    (int) $user->es_admin !== 1
+                    && !$user->can('equipos-list')
+                    && !$user->can('mep-config-equipos-gps')
+                )
+            ) {
+                abort(403, 'No autorizado para gestionar proveedores GPS.');
+            }
+
+            return $next($request);
+        });
+    }
+
     public function index()
     {
         return view('gps.index');
@@ -135,38 +156,50 @@ class GpsCompanyController extends Controller
         /* ================= VALIDACIÓN ================= */
         $mensajeError = null;
         $resp = null;
-        switch ((int) $r->gps) {
-            case 1: //Global GPS
-                $token = GlobalGpsTrait::getAccessToken(
-                    $credenciales['appkey'] ?? null,
-                    $credenciales['account'] ?? null
-                );
+        $gpsCompany = GpsCompany::find((int) $r->gps);
+        $gpsIdentifier = $gpsCompany?->resolved_identifier
+            ?? GpsCompany::resolveIdentifier(null, (int) $r->gps);
+        switch ($gpsIdentifier) {
+            case GpsCompany::IDENTIFIER_GLOBAL: //Global GPS ok refactor
+                try {
+                    $token = GlobalGpsTrait::getAccessToken(
+                        $credenciales['appkey'] ?? null,
+                        $credenciales['account'] ?? null, true
+                    );
+                } catch (\Throwable $eGlobal) {
+                    $token = false;
+                    $mensajeError = $eGlobal->getMessage();
+                }
                 break;
 
-            case 2: //Jimi GPS
+            case GpsCompany::IDENTIFIER_JIMI: //Jimi GPS refactor ok
+
+
                 $token = JimiGpsTrait::getGpsAccessToken(
-                    $empresaId,
-                    $credenciales
+                                       $credenciales,true
                 );
                 break;
 
-            case 3: //Lego GPS
-                $token = LegoGpsTrait::validateOwner($credenciales);
-                break;
+            case GpsCompany::IDENTIFIER_LEGO: //Lego GPS refactor ok
+                $response = LegoGpsTrait::getLocation($credenciales,true);
 
-            case 4: //Tracker GPS MX
+                $token = $response->success;
+                $resp = $response;
+                 break;
+
+
+            case GpsCompany::IDENTIFIER_TRACKER_MX: //Tracker GPS MX refactor ok
                 $token = GpsTrackerMXTrait::getGpsAccessToken(
-                    $empresaId,
-                    $credenciales
+                                      $credenciales, true
                 );
                 break;
 
-            case 5: // Beyond GPS tajiro
+            case GpsCompany::IDENTIFIER_BEYOND: // Beyond GPS tajiro refactor ok
 
                 $response = BeyondGPSTrait::getLocation(
                     $credenciales['user'] ?? null,
                     $credenciales['password'] ?? null,
-                    $credenciales['endpoint'] ?? null
+                    $credenciales['endpoint'] ?? null, true
                 );
                 $resp = $response;
                 if (!$response->success) {
@@ -199,10 +232,10 @@ class GpsCompanyController extends Controller
 
                 break;
 
-            case 6: // Wialon GPS
-                $responseWialon =   WialonGpsTrait::getLocation(
+            case GpsCompany::IDENTIFIER_WIALON: // Wialon GPS refactor ok
+                $responseWialon =   WialonGpsTrait::getloginLocation(
                     $credenciales['token'] ?? null,
-                    $credenciales['SID'] ?? null
+                    $credenciales['SID'] ?? null, true
                 );
                 $resp = $responseWialon;
                 if (
@@ -218,21 +251,36 @@ class GpsCompanyController extends Controller
                 $token = true;
                 break;
 
-            case 7: //SIS GPS
-                $response = SISGPSTrait::sisValidarCredenciales(
-                    $credenciales['account'] ?? '',
-                    $credenciales['key'] ?? ''
-                );
+            case GpsCompany::IDENTIFIER_SIS_NAANIX: // SIS GPS / Naanix refactor
+                $accountVal = !empty($credenciales['appkey'])
+                    ? $credenciales['appkey']
+                    : ($credenciales['account'] ?? ($credenciales['client_id'] ?? config('services.GPS_SIS_URL.client_id', 937184269)));
+                $response = NaanixGPSTrait::sisValidarCredenciales($accountVal);
 
+                if (!$response->success) {
+                    // Fallback a SOAP legacy si estuviera configurado
+                    try {
+                        $response = SISGPSTrait::sisValidarCredenciales(
+                            $credenciales['account'] ?? '',
+                            $credenciales['key'] ?? ($credenciales['appkey'] ?? '')
+                        );
+                    } catch (\Throwable $eSoap) {
+                        // Mantener el error de Naanix si falla SOAP
+                    }
+                }
+
+                $resp = $response;
                 if ($response->success) {
-                    $token = $response->data['token'] ?? null;
+                    $token = is_array($response->data)
+                        ? ($response->data['token'] ?? true)
+                        : (is_object($response->data) ? ($response->data->token ?? true) : true);
                 } else {
                     throw new \Exception($response->message);
                 }
                 break;
 
 
-            case 8: //SkyAngel GPS
+            case GpsCompany::IDENTIFIER_SKYANGEL: //SkyAngel GPS refactor ok
 
 
                 $username =    $credenciales['email'] ?? null;
@@ -242,9 +290,9 @@ class GpsCompanyController extends Controller
                 // $password = $credenciales['password'] ?? null;
 
                 // dd($username, $password);
-                $accessToken = SkyAngel::getAccessToken($username, $password);
+                $accessToken = SkyAngel::getAccessToken($username, $password, true);
                 $ubicacion = SkyAngel::getLocation($accessToken);
-                $ubicacionApiResponse = $ubicacion->data;
+             //   $ubicacionApiResponse = $ubicacion->data;
                 $token = $accessToken;
                 $resp =   $ubicacion;
 
@@ -252,19 +300,39 @@ class GpsCompanyController extends Controller
 
                 break;
 
+            case GpsCompany::IDENTIFIER_TELCEL: // Telcel GPS / Tecnologistik (3dtracking)
+                $username = $credenciales['username'] ?? ($credenciales['user'] ?? ($credenciales['email'] ?? null));
+                $password = $credenciales['password'] ?? null;
+
+                $responseTelcel = TelcelGpsTrait::validarCredenciales($username, $password);
+                $resp = $responseTelcel;
+                $token = $responseTelcel->success
+                    ? ($responseTelcel->data['SessionId'] ?? true)
+                    : false;
+                if (!$responseTelcel->success) {
+                    $mensajeError = $responseTelcel->message;
+                }
+                break;
+
             default:
                 $token = false;
         }
 
-        if (!$token) {
-            return response()->json([
-                "Titulo"   => "Credenciales incorrectas",
-                "Mensaje"  => "No se pudo validar el acceso al proveedor GPS ,".   $mensajeError,
-                "TMensaje" => "warning",
+
+
+         if (!$token) {
+             $detalles = $mensajeError ? ' ' . $mensajeError : '';
+             if (isset($resp) && is_object($resp) && !empty($resp->message)) {
+                 $detalles = ' Detalle: ' . $resp->message;
+             }
+             return response()->json([
+                 "Titulo"   => "Error de validación",
+                 "Mensaje"  => "No se pudo validar el acceso al proveedor GPS." . $detalles,
+                 "TMensaje" => "warning",
                  "resp"    => $token,
-                "r" => $resp
-            ]);
-        }
+                 "r" => $resp
+             ]);
+         }
 
         foreach ($proveedorIds as $proveedorId) {
 
@@ -330,12 +398,17 @@ class GpsCompanyController extends Controller
                 $config = $gps->empresas->first();
 
                 return [
-                    'id'        => $gps->id,
-                    'nombre'    => $gps->nombre,
-                    'url'       => $gps->url,
-                    'estado'    => $config ? ($config->estado ? 'Activo' : 'Inactivo') : 'No configurado',
-                    'config_id' => $config?->id,
-                    'deleted_at' => $gps->deleted_at,
+                    'id'           => $gps->id,
+                    'nombre'       => $gps->nombre,
+                    'url'          => $gps->url,
+                    'url_conexion' => $gps->url_conexion,
+                    'telefono'     => $gps->telefono,
+                    'correo'       => $gps->correo,
+                    'contacto'     => $gps->contacto,
+                    'icono'        => $gps->icono,
+                    'estado'       => $config ? ($config->estado ? 'Activo' : 'Inactivo') : 'No configurado',
+                    'config_id'    => $config?->id,
+                    'deleted_at'   => $gps->deleted_at,
                 ];
             });
     }
@@ -343,19 +416,67 @@ class GpsCompanyController extends Controller
 
     public function store(Request $request)
     {
-        return GpsCompany::create($request->all());
+        $request->validate([
+            'nombre'       => 'required|string|max:255',
+            'url'          => 'required|string|max:255',
+            'url_conexion' => 'nullable|string|max:255',
+            'telefono'     => 'nullable|string|max:50',
+            'correo'       => 'nullable|email|max:255',
+            'contacto'     => 'nullable|string|max:255',
+            'icono'        => 'nullable|image|mimes:png,jpg,jpeg,webp,gif,svg|max:2048',
+        ]);
+
+        $data = $request->only(['nombre', 'url', 'url_conexion', 'telefono', 'correo', 'contacto']);
+
+        if ($request->hasFile('icono')) {
+            $data['icono'] = $this->guardarIconoProveedor($request->file('icono'), $data['nombre']);
+        }
+
+        $company = GpsCompany::create($data);
+
+        return response()->json(['success' => true, 'data' => $company]);
     }
 
     public function update(Request $request, $id)
     {
         $company = GpsCompany::findOrFail($id);
 
-        // Descarta campos que no deben actualizarse
-        $data = $request->except(['_token', '_method', 'id']);
+        $request->validate([
+            'nombre'       => 'required|string|max:255',
+            'url'          => 'required|string|max:255',
+            'url_conexion' => 'nullable|string|max:255',
+            'telefono'     => 'nullable|string|max:50',
+            'correo'       => 'nullable|email|max:255',
+            'contacto'     => 'nullable|string|max:255',
+            'icono'        => 'nullable|image|mimes:png,jpg,jpeg,webp,gif,svg|max:2048',
+        ]);
+
+        // Descarta campos que no deben actualizarse ni pisar el icono si no se subió archivo nuevo
+        $data = $request->only(['nombre', 'url', 'url_conexion', 'telefono', 'correo', 'contacto']);
+
+        if ($request->hasFile('icono')) {
+            $data['icono'] = $this->guardarIconoProveedor($request->file('icono'), $data['nombre']);
+        }
 
         $company->update($data);
 
         return response()->json(['success' => true, 'data' => $company]);
+    }
+
+    private function guardarIconoProveedor(\Illuminate\Http\UploadedFile $file, string $nombre): string
+    {
+        $destino = public_path('assets/icons');
+        if (!is_dir($destino)) {
+            mkdir($destino, 0755, true);
+        }
+
+        $extension = strtolower($file->getClientOriginalExtension() ?: 'png');
+        $slug = \Illuminate\Support\Str::slug($nombre) ?: 'gps-provider';
+        $filename = $slug . '-' . time() . '.' . $extension;
+
+        $file->move($destino, $filename);
+
+        return $filename;
     }
 
 
@@ -374,7 +495,7 @@ class GpsCompanyController extends Controller
         return response()->json(['success' => true]);
     }
 
-    public function testGpsApi()
+   /*  public function testGpsApi()
     {
 
         $toTest = 'JimiGps';
@@ -411,15 +532,24 @@ class GpsCompanyController extends Controller
         }
 
         return $data;
-    }
-
-
+    } */
     public function setConfigEquipo(Request $r)
     {
         try {
-
             $equipo = Equipo::findOrFail($r->equipo_id);
 
+            if ($r->tipo_config === 'sistema') {
+                $equipo->update([
+                    'gps_company_id'     => $r->gps_company_id,
+                    'usar_config_global' => 1,
+                    'credenciales_gps'   => null,
+                ]);
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Configuración de Sistema guardada correctamente'
+                ]);
+            }
 
             $credenciales = collect($r->cuentaConfig)
                 ->pluck('valor', 'field')
@@ -432,44 +562,50 @@ class GpsCompanyController extends Controller
             $resp = null;
             $token = null;
 
+            $gpsCompanyEquipo = GpsCompany::find((int) $r->gps_company_id);
+            $gpsIdentifierEquipo = $gpsCompanyEquipo?->resolved_identifier
+                ?? GpsCompany::resolveIdentifier(null, (int) $r->gps_company_id);
+
             /* ================= VALIDACIÓN ================= */
-            switch ((int) $r->gps_company_id) {
-                case 1: // Global GPS
+            switch ($gpsIdentifierEquipo) {
+                case GpsCompany::IDENTIFIER_GLOBAL: // Global GPS refactor ok
                     $token = GlobalGpsTrait::getAccessToken(
                         $credenciales['appkey'] ?? null,
-                        $credenciales['account'] ?? null
+                        $credenciales['account'] ?? null, true
                     );
                     $resp = $token;
                     break;
 
-                case 2: // Jimi
+                case GpsCompany::IDENTIFIER_JIMI: // Jimi GPS refactor ok
                     $token = JimiGpsTrait::getGpsAccessToken(
-                        auth()->user()->id_empresa,
-                        $credenciales
+
+                        $credenciales, true
                     );
                     $resp = $token;
                     break;
 
-                case 3: // Lego
-                    $token = LegoGpsTrait::validateOwner($credenciales);
-                    $resp = $token;
+                case GpsCompany::IDENTIFIER_LEGO: // Lego GPS refactor ok
+                    $response = LegoGpsTrait::getLocation($credenciales, true);
+
+                     $resp = $response;
+                    $token = $response->success;
                     break;
 
-                case 4: // Tracker
+                case GpsCompany::IDENTIFIER_TRACKER_MX: // Tracker GPS MX refactor ok
                     $token = GpsTrackerMXTrait::getGpsAccessToken(
-                        auth()->user()->id_empresa,
-                        $credenciales
+
+                        $credenciales, true
                     );
                     $resp = $token;
                     break;
 
 
-                case 5: // Beyond GPS
+                case GpsCompany::IDENTIFIER_BEYOND: // Beyond GPS tajiro refactor ok
 
                     $response = BeyondGPSTrait::getLocation(
                         $credenciales['user'] ?? null,
                         $credenciales['password'] ?? null,
-                        $credenciales['endpoint'] ?? null
+                        $credenciales['endpoint'] ?? null, true
                     );
 
                     $resp = $response;
@@ -500,11 +636,11 @@ class GpsCompanyController extends Controller
                     $token = true;
                     break;
 
-                case 6: // Wialon
+                case GpsCompany::IDENTIFIER_WIALON: // Wialon GPS refactor ok
 
-                    $responseWialon = WialonGpsTrait::getLocation(
+                    $responseWialon = WialonGpsTrait::getloginLocation(
                         $credenciales['token'] ?? null,
-                        $credenciales['SID'] ?? null
+                        $credenciales['SID'] ?? null, true
                     );
 
                     $resp = $responseWialon;
@@ -524,25 +660,28 @@ class GpsCompanyController extends Controller
                     break;
 
 
-                case 7: //sis gps
-                    $data = SISGPSTrait::sisGetLastPosition(
-                        $credenciales['account'],
-                        $credenciales['appkey'],
-                        0
-                    );
-                    $resp = $data;
-                    $raw =  $data->data['raw']->return ?? null;
+                case GpsCompany::IDENTIFIER_SIS_NAANIX: // SIS GPS / Naanix refactor
+                    $accountVal = !empty($credenciales['appkey'])
+                        ? $credenciales['appkey']
+                        : ($credenciales['account'] ?? ($credenciales['client_id'] ?? config('services.GPS_SIS_URL.client_id', 937184269)));
+                    $data = NaanixGPSTrait::sisValidarCredenciales($accountVal);
 
-                    $token = true;
-                    if (!$raw) {
-                        $token = false;
+                    if (!$data->success) {
+                        try {
+                            $data = SISGPSTrait::sisValidarCredenciales(
+                                $credenciales['account'] ?? '',
+                                $credenciales['appkey'] ?? ''
+                            );
+                        } catch (\Throwable $eSoap) {
+                            // Mantener respuesta de Naanix
+                        }
                     }
 
-
-
+                    $resp = $data;
+                    $token = $data->success;
                     break;
 
-                case 8: //SkyAngel GPS
+                case GpsCompany::IDENTIFIER_SKYANGEL: //SkyAngel GPS refactor ok
 
 
                     $username =    $credenciales['email'] ?? null;
@@ -552,7 +691,7 @@ class GpsCompanyController extends Controller
                     // $password = $credenciales['password'] ?? null;
 
                     //  dd($username, $password);
-                    $accessToken = SkyAngel::getAccessToken($username, $password);
+                    $accessToken = SkyAngel::getAccessToken($username, $password, true);
                     $ubicacion = SkyAngel::getLocation($accessToken);
                     $ubicacionApiResponse = $ubicacion->data;
                     $token = $accessToken;
@@ -560,6 +699,15 @@ class GpsCompanyController extends Controller
 
 
 
+                    break;
+
+                case GpsCompany::IDENTIFIER_TELCEL: // Telcel GPS / Tecnologistik (3dtracking)
+                    $username = $credenciales['username'] ?? ($credenciales['user'] ?? ($credenciales['email'] ?? null));
+                    $password = $credenciales['password'] ?? null;
+
+                    $responseTelcel = TelcelGpsTrait::validarCredenciales($username, $password);
+                    $resp = $responseTelcel;
+                    $token = $responseTelcel->success;
                     break;
 
                 default:
@@ -571,9 +719,13 @@ class GpsCompanyController extends Controller
 
 
             if (!$token) {
+                $msg = 'Credenciales inválidas';
+                if (isset($resp) && is_object($resp) && !empty($resp->message)) {
+                    $msg .= ' o error. Detalle: ' . $resp->message;
+                }
                 return response()->json([
                     'success' => false,
-                    'message' => 'Credenciales inválidas'
+                    'message' => $msg
                 ]);
             }
 
@@ -603,9 +755,9 @@ class GpsCompanyController extends Controller
 
             return response()->json([
                 'success' => false,
-                'message' => 'Error interno al configurar GPS',
+                'message' => $e->getMessage(),
                 'erradmin' => $e->getMessage()
-            ], 500);
+            ], 200);
         }
     }
 

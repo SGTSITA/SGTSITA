@@ -113,11 +113,11 @@
                     h = n(722),
                     c = (function () {
                         function e() {
-                            ((this.content = a.o.get('content')),
+                            ((this.content = a.o.get('content') || { dataset: {} }),
                                 (this.location = new r.p(
                                     window.location.protocol,
                                     window.location.host,
-                                    this.content.dataset.path || window.location.pathname,
+                                    (this.content && this.content.dataset && this.content.dataset.path) || window.location.pathname,
                                 )),
                                 (this.search = new m.C()),
                                 (this.S = new l.T()),
@@ -129,7 +129,7 @@
                                 this.k();
                             }),
                             (e.prototype.k = function () {
-                                this.version = this.content.dataset.version;
+                                this.version = (this.content && this.content.dataset) ? this.content.dataset.version : '';
                                 var e = a.o.create('div');
                                 if (((e.innerHTML = i.default), this.location.A))
                                     document.body.className = 'dpw-no-sidebar';

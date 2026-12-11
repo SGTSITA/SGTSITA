@@ -1,7 +1,9 @@
 let map, marker;
 let mapex, markerext;
+let cotizacionSaveInProgress = false;
 const tasa_iva = 0.16;
 const tasa_retencion = 0.04;
+const MAX_PESO_CONTENEDOR_TON = 60;
 const catalogo_clientes = document.querySelector("#txtClientes");
 const formCotizacion = document.querySelector("#cotizacionCreateMultiple");
 const frmMode = formCotizacion
@@ -209,6 +211,14 @@ const formFields = [
         type: "text",
         master: false,
     },
+    {
+        field: "retencion_automatica",
+        id: "retencion_automatica",
+        label: "retencion_automatica",
+        required: false,
+        type: "checkbox",
+        master: false,
+    },
 ];
 
 const editFormFields = [
@@ -378,6 +388,14 @@ const editFormFields = [
         label: "Origen de Captura",
         required: false,
         type: "text",
+        master: false,
+    },
+    {
+        field: "retencion_automatica",
+        id: "retencion_automatica",
+        label: "retencion_automatica",
+        required: false,
+        type: "checkbox",
         master: false,
     },
 ];
@@ -551,6 +569,24 @@ const formFieldsMec = [
         master: false,
         trigger: "none",
     },
+    {
+        field: "numBoleta",
+        id: "numBoleta",
+        label: "Folio Boleta Liberación",
+        required: true,
+        type: "text",
+        master: false,
+        trigger: "none",
+    },
+    {
+        field: "numDoda",
+        id: "numDoda",
+        label: "Folio Doda",
+        required: true,
+        type: "text",
+        master: false,
+        trigger: "none",
+    },
 ];
 
 const formFieldsFacturacion = [
@@ -681,18 +717,114 @@ const formFieldsProveedor = [
     },
 ];
 
-$(".moneyformat").on("focus", (e) => {
-    var val = e.target.value;
-    e.target.value = reverseMoneyFormat(val);
+let focusSelectTarget = null;
+
+$(document).on("focus", ".moneyformat", function (e) {
+    if (this.readOnly || this.disabled) {
+        return;
+    }
+    var val = this.value;
+    var cleanVal = reverseMoneyFormat(val).trim();
+    var num = parseFloat(cleanVal);
+
+    if (!cleanVal || isNaN(num) || num === 0) {
+        this.value = "";
+        focusSelectTarget = null;
+    } else {
+        this.value = cleanVal;
+        focusSelectTarget = this;
+        setTimeout(() => {
+            if (document.activeElement === this) {
+                try {
+                    this.select();
+                } catch (err) {}
+            }
+        }, 10);
+    }
 });
 
-$(".moneyformat").on("blur", (e) => {
-    var val = e.target.value;
-    e.target.value = moneyFormat(val);
+$(document).on("blur", ".moneyformat", function (e) {
+    if (this.readOnly || this.disabled) {
+        return;
+    }
+    focusSelectTarget = null;
+    var cleanVal = reverseMoneyFormat(this.value).trim();
+    var num = parseFloat(cleanVal);
+
+    if (!cleanVal || isNaN(num) || num === 0) {
+        this.value = moneyFormat(0);
+    } else {
+        this.value = moneyFormat(num);
+    }
+
+    if ($(this).hasClass("calculo-cotizacion")) {
+        calcularTotal();
+        if (this.id === "precio_sobre_peso" && typeof valorSobrePrecio === "function") {
+            valorSobrePrecio();
+        }
+    } else if ($(this).hasClass("calculo-proveedor")) {
+        calcularTotal("proveedores");
+        if (this.id === "sobrepeso_proveedor" && typeof valorSobrePrecioProveedor === "function") {
+            valorSobrePrecioProveedor();
+        }
+    }
+});
+
+$(document).on("focus", "#tamano, #peso_reglamentario, #peso_contenedor", function (e) {
+    if (this.readOnly || this.disabled) {
+        return;
+    }
+    var cleanVal = String(this.value || "").trim();
+    var num = parseFloat(cleanVal);
+
+    if (!cleanVal || isNaN(num) || num === 0) {
+        this.value = "";
+        focusSelectTarget = null;
+    } else {
+        focusSelectTarget = this;
+        setTimeout(() => {
+            if (document.activeElement === this) {
+                try {
+                    this.select();
+                } catch (err) {}
+            }
+        }, 10);
+    }
+});
+
+$(document).on("blur", "#tamano, #peso_reglamentario, #peso_contenedor", function (e) {
+    if (this.readOnly || this.disabled) {
+        return;
+    }
+    focusSelectTarget = null;
+    if (this.id === "peso_reglamentario" || this.id === "peso_contenedor") {
+        if (typeof calcularSobrepeso === "function") {
+            calcularSobrepeso();
+        }
+    }
+});
+
+$(document).on("mouseup", ".moneyformat, #tamano, #peso_reglamentario, #peso_contenedor", function (e) {
+    if (this.readOnly || this.disabled) {
+        return;
+    }
+    if (focusSelectTarget === this) {
+        focusSelectTarget = null;
+        e.preventDefault();
+        try {
+            this.select();
+        } catch (err) {}
+    }
 });
 
 function calcularTotal(modulo = "crear") {
-    const fields = modulo == "crear" ? formFields : formFieldsProveedor;
+    const fields =
+        modulo == "crear" || modulo == "edit"
+            ? formFields
+            : formFieldsProveedor;
+
+    const retAuto =
+        document.getElementById("retencion_automatica")?.checked ?? true;
 
     const field_precio_viaje = fields.find((i) => i.field == "precio_viaje");
     const field_burreo = fields.find((i) => i.field == "burreo");
@@ -700,71 +832,149 @@ function calcularTotal(modulo = "crear") {
     const field_estadia = fields.find((i) => i.field == "estadia");
     const field_maniobra = fields.find((i) => i.field == "maniobra");
 
-    const precio_viaje =
-        parseFloat(
-            reverseMoneyFormat(
-                document.getElementById(field_precio_viaje.id).value,
-            ),
-        ) || 0;
-    const burreo =
-        parseFloat(
-            reverseMoneyFormat(document.getElementById(field_burreo.id).value),
-        ) || 0;
-    const otro =
-        parseFloat(
-            reverseMoneyFormat(document.getElementById(field_otro.id).value),
-        ) || 0;
-    const estadia =
-        parseFloat(
-            reverseMoneyFormat(document.getElementById(field_estadia.id).value),
-        ) || 0;
-    const maniobra =
-        parseFloat(
-            reverseMoneyFormat(
-                document.getElementById(field_maniobra.id).value,
-            ),
-        ) || 0;
+    let fieldprecioviajes = document.getElementById(field_precio_viaje.id);
+    let fieldburreos = document.getElementById(field_burreo.id);
+    let fieldotros = document.getElementById(field_otro.id);
+    let fieldestadias = document.getElementById(field_estadia.id);
+    let fieldmaniobras = document.getElementById(field_maniobra.id);
 
-    const subTotal = precio_viaje + burreo + maniobra + estadia + otro;
+    let precio_viaje = 0;
+    let burreo = 0;
+    let otro = 0;
+    let estadia = 0;
+    let maniobra = 0;
+
+    if (fieldprecioviajes) {
+        precio_viaje =
+            parseFloat(
+                reverseMoneyFormat(
+                    document.getElementById(field_precio_viaje.id).value,
+                ),
+            ) || 0;
+    }
+
+    if (fieldburreos) {
+        burreo =
+            parseFloat(
+                reverseMoneyFormat(
+                    document.getElementById(field_burreo.id).value,
+                ),
+            ) || 0;
+    }
+
+    if (fieldotros) {
+        otro =
+            parseFloat(
+                reverseMoneyFormat(
+                    document.getElementById(field_otro.id).value,
+                ),
+            ) || 0;
+    }
+
+    if (fieldestadias) {
+        estadia =
+            parseFloat(
+                reverseMoneyFormat(
+                    document.getElementById(field_estadia.id).value,
+                ),
+            ) || 0;
+    }
+
+    if (fieldmaniobras) {
+        maniobra =
+            parseFloat(
+                reverseMoneyFormat(
+                    document.getElementById(field_maniobra.id).value,
+                ),
+            ) || 0;
+    }
+
+    const subTotal =
+        (precio_viaje ?? 0) +
+        (burreo ?? 0) +
+        (maniobra ?? 0) +
+        (estadia ?? 0) +
+        (otro ?? 0);
 
     const field_base_factura = fields.find((i) => i.field == "base_factura");
 
-    const baseFactura =
-        parseFloat(
-            reverseMoneyFormat(
-                document.getElementById(field_base_factura.id).value,
-            ),
-        ) || 0;
+    let fieldbasefacturas = document.getElementById(field_base_factura.id);
+    let baseFactura = 0;
+    if (fieldbasefacturas) {
+        baseFactura =
+            parseFloat(
+                reverseMoneyFormat(
+                    document.getElementById(field_base_factura.id).value,
+                ),
+            ) || 0;
+    }
+
     const iva = baseFactura * tasa_iva;
-    const retencion = baseFactura * tasa_retencion;
 
+    /*
+    |--------------------------------------------------------------------------
+    | Retención
+    |--------------------------------------------------------------------------
+    */
     const field_iva = fields.find((i) => i.field == "iva");
+
     const field_retencion = fields.find((i) => i.field == "retencion");
+    let fielretencion = document.getElementById(field_retencion.id);
+    let fieldiva = document.getElementById(field_iva.id);
+    if (fieldiva) {
+        document.getElementById(field_iva.id).value = moneyFormat(iva);
+    }
+    let retencion = 0;
 
-    document.getElementById(field_iva.id).value = moneyFormat(iva);
-    document.getElementById(field_retencion.id).value = moneyFormat(retencion);
+    if (retAuto) {
+        retencion = baseFactura * tasa_retencion;
 
-    // Restar el valor de Retención del total
+        if (fielretencion) {
+            document.getElementById(field_retencion.id).value =
+                moneyFormat(retencion);
+            document.getElementById(field_retencion.id).readOnly = true;
+        }
+    } else {
+        if (fielretencion) {
+            retencion =
+                parseFloat(
+                    reverseMoneyFormat(
+                        document.getElementById(field_retencion.id).value,
+                    ),
+                ) || 0;
+            document.getElementById(field_retencion.id).readOnly = false;
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Totales
+    |--------------------------------------------------------------------------
+    */
     const totalSinRetencion =
-        precio_viaje + burreo + iva + otro + estadia + maniobra;
+        (precio_viaje ?? 0) +
+        (burreo ?? 0) +
+        (iva ?? 0) +
+        (otro ?? 0) +
+        (estadia ?? 0) +
+        (maniobra ?? 0);
+
     const totalConRetencion = totalSinRetencion - retencion;
 
-    // Obtener el valor de Precio Tonelada
-    //const field_precio_tonelada = fields.find( i => i.field == "precio_tonelada");
-    const precioTonelada =
-        modulo != "proveedores"
-            ? parseFloat(
-                  reverseMoneyFormat(
-                      document.getElementById("total_sobrepeso_viaje").value,
-                  ),
-              ) || 0
-            : parseFloat(
-                  reverseMoneyFormat(
-                      document.getElementById("total_tonelada").value,
-                  ),
-              );
+    let totalsobrepesoField = document.getElementById("total_sobrepeso_viaje");
+    let totaltoneladaField = document.getElementById("total_tonelada");
 
-    // Sumar el valor de Precio Tonelada al total
+    let precioTonelada = 0;
+    if (modulo != "proveedores") {
+        precioTonelada = totalsobrepesoField
+            ? parseFloat(reverseMoneyFormat(totalsobrepesoField.value)) || 0
+            : 0;
+    } else {
+        precioTonelada = totaltoneladaField
+            ? parseFloat(reverseMoneyFormat(totaltoneladaField.value)) || 0
+            : 0;
+    }
+
     const totalFinal = totalConRetencion + precioTonelada;
 
     if (modulo != "proveedores" && document.querySelector("#txtSumGastos")) {
@@ -774,7 +984,9 @@ function calcularTotal(modulo = "crear") {
                     document.querySelector("#txtSumGastos").value,
                 ),
             ) || 0;
+
         let txtResultGastos = document.querySelectorAll(".txtResultGastos");
+
         txtResultGastos.forEach(
             (r) => (r.value = moneyFormat(totalFinal + SumGastos)),
         );
@@ -784,21 +996,38 @@ function calcularTotal(modulo = "crear") {
         modulo == "proveedores"
             ? document.querySelectorAll(".total-cotizacion-proveedor")
             : document.querySelectorAll(".total-cotizacion");
+
     totalCotizacion.forEach((r) => {
         r.value = moneyFormat(totalFinal);
     });
-    //baseTaref Corresponde a Base 2
-    const baseTaref = totalFinal - baseFactura - iva + retencion;
-    // Mostrar el resultado en el input de base_taref
-    const field_base_taref = fields.find((i) => i.field == "base_taref");
-    console.log(field_base_taref.id);
-    document.getElementById(field_base_taref.id).value = moneyFormat(baseTaref);
 
-    // Formatear el total con comas
-    //const totalFormateado = moneyFormat(totalFinal);
-    //const field_total = fields.find( i => i.field == "total");
-    // document.getElementById(field_total.id).value = totalFormateado;
-    //  console.log(totalFormateado)
+    /*
+    |--------------------------------------------------------------------------
+    | Base Taref
+    |--------------------------------------------------------------------------
+    */
+    const baseTaref = totalFinal - baseFactura - iva + retencion;
+
+    const field_base_taref = fields.find((i) => i.field == "base_taref");
+    const fieldbaseTaref = document.getElementById(field_base_taref.id);
+    if (fieldbaseTaref) {
+        document.getElementById(field_base_taref.id).value =
+            moneyFormat(baseTaref);
+    }
+}
+const chkRetencionAuto = document.getElementById("retencion_automatica");
+const inputRetencion = document.getElementById("retencion");
+
+if (chkRetencionAuto) {
+    chkRetencionAuto.addEventListener("change", function () {
+        if (this.checked) {
+            inputRetencion.readOnly = true;
+            calcularTotal(frmMode);
+        } else {
+            inputRetencion.readOnly = false;
+            //inputRetencion.value = 0;
+        }
+    });
 }
 
 function getClientes(clienteId, subclienteid) {
@@ -835,7 +1064,10 @@ function getClientes(clienteId, subclienteid) {
 }
 
 function googleMapsReady() {
-    map = new google.maps.Map(document.getElementById("map"), {
+    const mapElement = document.getElementById("map");
+    if (!window.google?.maps || !mapElement) return;
+
+    map = new google.maps.Map(mapElement, {
         center: { lat: 19.4326, lng: -99.1332 }, // CDMX por defecto
         zoom: 12,
     });
@@ -1042,14 +1274,14 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     // Agregar evento de cambio a los inputs
-    pesoReglamentarioInput.addEventListener("input", calcularSobrepeso);
-    pesoContenedorInput.addEventListener("input", calcularSobrepeso);
-    pesoContenedorInput.addEventListener("input", calcularSobrepeso);
-    pesoContenedorInput.addEventListener("input", valorSobrePrecio);
+    pesoReglamentarioInput?.addEventListener("input", calcularSobrepeso);
+    pesoContenedorInput?.addEventListener("input", calcularSobrepeso);
+    pesoContenedorInput?.addEventListener("input", valorSobrePrecio);
 
     var sobrepesoViajeInput = document.getElementById("sobrepeso_viaje");
 
     function valorSobrePrecio() {
+        if (!sobrepesoInput || !precioSobrePesoInput || !precioToneladaInput) return;
         // Obtener el valor de Sobrepeso
         var sobrepeso = parseFloat(sobrepesoInput.value.replace(/,/g, "")) || 0;
 
@@ -1064,16 +1296,19 @@ document.addEventListener("DOMContentLoaded", function () {
         precioToneladaInput.value = moneyFormat(resultado);
 
         //Tomar en cuenta el sobrepeso de todos los contenedores. Para obtener el sobrepeso del viaje
-        let sobrePeso = reverseMoneyFormat(sobrepesoViajeInput.value);
-        precioToneladaViajeInput.value = moneyFormat(
-            sobrePeso * precioSobrePeso,
-        );
+        if (sobrepesoViajeInput && precioToneladaViajeInput) {
+            let sobrePeso = reverseMoneyFormat(sobrepesoViajeInput.value);
+            precioToneladaViajeInput.value = moneyFormat(
+                sobrePeso * precioSobrePeso,
+            );
+        }
 
         // Calcular el total
         calcularTotal();
     }
 
     function valorSobrePrecioProveedor() {
+        if (!sobrePesoProveedor || !precioSobrePesoProveedor || !precioToneladaProveedor) return;
         // Obtener el valor de Sobrepeso
         var sobrepeso =
             parseFloat(sobrePesoProveedor.value.replace(/,/g, "")) || 0;
@@ -1093,10 +1328,23 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     // Función para calcular el sobrepeso
     function calcularSobrepeso() {
+        if (!pesoReglamentarioInput || !pesoContenedorInput) return;
         var pesoReglamentario = parseFloat(pesoReglamentarioInput.value) || 0;
         var pesoContenedor = parseFloat(pesoContenedorInput.value) || 0;
 
         // Calcular sobrepeso
+        if (pesoContenedor > MAX_PESO_CONTENEDOR_TON) {
+            pesoContenedorInput.classList.add("is-invalid");
+            if (sobrepesoInput) {
+                sobrepesoInput.value = "0.0000";
+            }
+            sobrePesoViaje();
+            calcularTotal();
+            return;
+        } else {
+            pesoContenedorInput.classList.remove("is-invalid");
+        }
+
         var sobrepeso = Math.max(pesoContenedor - pesoReglamentario, 0);
 
         // Mostrar sobrepeso en el input correspondiente con dos decimales
@@ -1124,12 +1372,23 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     // Calcular sobrepeso inicialmente al cargar la página
+    if (pesoContenedorInput && parseFloat(pesoContenedorInput.value) > MAX_PESO_CONTENEDOR_TON) {
+        Swal.fire(
+            "Peso de Contenedor fuera de rango",
+            `El peso registrado (${pesoContenedorInput.value}) excede el máximo permitido de ${MAX_PESO_CONTENEDOR_TON} toneladas. Por favor corríjalo en toneladas (ej. 24.50) antes de guardar o actualizar el viaje.`,
+            "warning"
+        );
+    }
     calcularSobrepeso();
 
     // Agregar eventos de cambio a los inputs para calcular automáticamente
-    document.getElementById("base_factura").addEventListener("input", () => {
-        calcularTotal();
-    });
+    const base_facturaInput = document.getElementById("base_factura");
+    if (base_facturaInput) {
+        base_facturaInput.addEventListener("input", () => {
+            calcularTotal();
+        });
+    }
+
     var inputMoneyFormat = $(".calculo-cotizacion");
     inputMoneyFormat.on("input", () => {
         calcularTotal();
@@ -1139,11 +1398,37 @@ document.addEventListener("DOMContentLoaded", function () {
         calcularTotal("proveedores");
     });
 });
-
+let mapClickListener = null;
 function crearurlmapalatitudlongitud(lat, lng) {
     let url = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
     console.log(url);
     return url;
+}
+
+const btnCopiarMapa = document.getElementById("btnCopiarMapa");
+if (btnCopiarMapa) {
+    btnCopiarMapa.addEventListener("click", () => {
+        const url = document.getElementById("linkMapa").href;
+
+        navigator.clipboard.writeText(url);
+
+        const btn = document.getElementById("btnCopiarMapa");
+        btn.innerHTML = '<i class="fas fa-check"></i>';
+
+        setTimeout(() => {
+            btn.innerHTML = '<i class="fas fa-copy"></i>';
+        }, 1200);
+    });
+}
+
+function actualizarDireccionInput(direccion) {
+    const inputDireccion = document.getElementById("direccion_entrega");
+
+    inputDireccion.value = direccion;
+
+    inputDireccion.dispatchEvent(new Event("input", { bubbles: true }));
+
+    inputDireccion.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 var modal = document.getElementById("mapModal");
@@ -1158,109 +1443,157 @@ if (modal) {
         }
         // Click en el mapa
         map.addListener("click", function (e) {
-            const lat = e.latLng.lat().toFixed(6);
-            const lng = e.latLng.lng().toFixed(6);
-
-            if (marker) marker.setMap(null);
-            marker = new google.maps.Marker({
-                position: { lat: parseFloat(lat), lng: parseFloat(lng) },
-                map: map,
-            });
-            crearurlmapalatitudlongitud(lat, lng);
-            document.getElementById("latitud").value = lat;
-            document.getElementById("longitud").value = lng;
-
-            fetch(
-                `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`,
-            )
-                .then((res) => res.json())
-                .then((data) => {
-                    const direccion = data.display_name;
-                    document.getElementById("direccion_entrega").value =
-                        direccion;
-                    document.getElementById("direccion_mapa").value = direccion;
-                });
-            let urlCrearMapa = crearurlmapalatitudlongitud(lat, lng);
-            document.getElementById("linkMapa").href = urlCrearMapa;
-            document.getElementById("linkMapa").textContent = urlCrearMapa;
+            const lat = e.latLng.lat();
+            const lng = e.latLng.lng();
+            aplicarUbicacionEnMapa(lat, lng);
         });
 
         const lat = parseFloat(document.getElementById("latitud").value);
         const lng = parseFloat(document.getElementById("longitud").value);
         const direccion = document.getElementById("direccion_entrega").value;
 
-        if ((!lat || !lng) && direccion) {
+        if ((isNaN(lat) || isNaN(lng)) && direccion) {
             // Geocoding con dirección
-            fetch(
-                `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(direccion)}`,
-            )
-                .then((res) => res.json())
-                .then((results) => {
-                    if (results.length > 0) {
-                        const latitud = parseFloat(results[0].lat);
-                        const longitud = parseFloat(results[0].lon);
-
-                        map.setCenter({ lat: latitud, lng: longitud });
-                        map.setZoom(16);
-
-                        if (marker) marker.setMap(null);
-                        marker = new google.maps.Marker({
-                            position: { lat: latitud, lng: longitud },
-                            map: map,
-                        });
-
-                        document.getElementById("latitud").value =
-                            latitud.toFixed(6);
-                        document.getElementById("longitud").value =
-                            longitud.toFixed(6);
-                        document.getElementById("direccion_mapa").value =
-                            direccion;
-                    } else {
-                        alert(
-                            "No se pudo localizar la dirección. Verifica el formato o selecciona manualmente.",
-                        );
-                    }
-                })
-                .catch((err) => {
-                    console.error("Error al buscar dirección:", err);
-                    alert("Error al contactar el servicio de mapas.");
-                });
+            buscarDireccionEnMapa(direccion);
         }
     });
 }
+
+function aplicarUbicacionEnMapa(lat, lng, direccionOpt) {
+    const latNum = parseFloat(lat);
+    const lngNum = parseFloat(lng);
+
+    if (isNaN(latNum) || isNaN(lngNum)) return;
+
+    if (map) {
+        map.setCenter({ lat: latNum, lng: lngNum });
+        map.setZoom(16);
+    }
+
+    if (marker) marker.setMap(null);
+    if (
+        map &&
+        typeof google !== "undefined" &&
+        google.maps &&
+        google.maps.Marker
+    ) {
+        marker = new google.maps.Marker({
+            position: { lat: latNum, lng: lngNum },
+            map: map,
+        });
+    }
+
+    const latStr = latNum.toFixed(6);
+    const lngStr = lngNum.toFixed(6);
+
+    const inputLat = document.getElementById("latitud");
+    if (inputLat) inputLat.value = latStr;
+
+    const inputLng = document.getElementById("longitud");
+    if (inputLng) inputLng.value = lngStr;
+
+    const urlCrearMapa = crearurlmapalatitudlongitud(latStr, lngStr);
+    const linkMapa = document.getElementById("linkMapa");
+    if (linkMapa) {
+        linkMapa.href = urlCrearMapa;
+        const textoMapa = document.getElementById("textoMapa");
+        if (textoMapa) {
+            textoMapa.textContent = urlCrearMapa;
+        } else {
+            linkMapa.textContent = urlCrearMapa;
+        }
+    }
+
+    if (
+        direccionOpt &&
+        typeof direccionOpt === "string" &&
+        direccionOpt.trim() !== ""
+    ) {
+        actualizarDireccionInput(direccionOpt.trim());
+        const dirMapa = document.getElementById("direccion_mapa");
+        if (dirMapa) dirMapa.value = direccionOpt.trim();
+    } else {
+        geocodificardireccion(latNum, lngNum);
+    }
+}
+
 if (document.getElementById("searchInput")) {
     document
         .getElementById("searchInput")
         .addEventListener("keypress", function (e) {
             if (e.key === "Enter") {
                 e.preventDefault();
-                let query = this.value;
-                if (esShortUrlGoogleMaps(query)) {
+                let query = (this.value || "").trim();
+                if (!query) return;
+
+                if (esUrlGoogleMaps(query) || /^https?:\/\//i.test(query)) {
                     resolverUrlMapa(query);
+                } else if (esTextoCoordenadas(query)) {
+                    const match = query.match(
+                        /^\s*(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/,
+                    );
+                    if (match) {
+                        aplicarUbicacionEnMapa(
+                            parseFloat(match[1]),
+                            parseFloat(match[2]),
+                        );
+                    }
                 } else {
-                    query = formatearDireccion(query);
-                    fetch(
-                        `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}`,
-                    )
-                        .then((res) => res.json())
-                        .then((results) => {
-                            if (results.length > 0) {
-                                const lat = parseFloat(results[0].lat);
-                                const lng = parseFloat(results[0].lon);
-                                map.setCenter({ lat, lng });
-                                map.setZoom(16);
-                                geocodificardireccion(lat, lng);
-                            }
-                        });
+                    buscarDireccionEnMapa(query);
                 }
             }
         });
 }
 
+function buscarDireccionEnMapa(query) {
+    if (typeof google !== "undefined" && google.maps && google.maps.Geocoder) {
+        const geocoder = new google.maps.Geocoder();
+        geocoder.geocode({ address: query }, (results, status) => {
+            if (
+                status === "OK" &&
+                results &&
+                results[0] &&
+                results[0].geometry
+            ) {
+                const loc = results[0].geometry.location;
+                aplicarUbicacionEnMapa(
+                    loc.lat(),
+                    loc.lng(),
+                    results[0].formatted_address,
+                );
+                return;
+            }
+            fallbackNominatimSearch(query);
+        });
+    } else {
+        fallbackNominatimSearch(query);
+    }
+}
+
+function fallbackNominatimSearch(query) {
+    let formatted = formatearDireccion(query);
+    fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(formatted)}`,
+    )
+        .then((res) => res.json())
+        .then((results) => {
+            if (results && results.length > 0) {
+                const lat = parseFloat(results[0].lat);
+                const lng = parseFloat(results[0].lon);
+                aplicarUbicacionEnMapa(lat, lng, results[0].display_name);
+            } else {
+                alert("No se pudo localizar la dirección especificada.");
+            }
+        })
+        .catch((err) => {
+            console.error("Error al buscar dirección:", err);
+            alert("Error al contactar el servicio de mapas.");
+        });
+}
+
 function resolverUrlMapa(url) {
-    const _token = document
-        .querySelector('meta[name="csrf-token"]')
-        .getAttribute("content");
+    const tokenMeta = document.querySelector('meta[name="csrf-token"]');
+    const _token = tokenMeta ? tokenMeta.getAttribute("content") : "";
     fetch("/coordenadas/resolver-link-google", {
         method: "POST",
         headers: {
@@ -1268,27 +1601,20 @@ function resolverUrlMapa(url) {
             "X-CSRF-TOKEN": _token,
             Accept: "application/json",
         },
-        body: JSON.stringify({ shortUrl: url.trim() }),
+        body: JSON.stringify({ shortUrl: url.trim(), url: url.trim() }),
     })
         .then((res) => res.json())
         .then((data) => {
             if (data.lat && data.lng) {
-                map.setCenter({ lat: data.lat, lng: data.lng });
-                map.setZoom(16);
-
-                if (marker) marker.setMap(null);
-                marker = new google.maps.Marker({
-                    position: { lat: data.lat, lng: data.lng },
-                    map: map,
-                });
-
-                geocodificardireccion(data.lat, data.lng);
-                //  document.getElementById('latitud').value = data.lat.toFixed(6);
-                //document.getElementById('longitud').value = data.lng.toFixed(6);
-                //  document.getElementById('direccion_entrega').value = data.formatted_address || 'Ubicación desde Google Maps';
-                // document.getElementById('direccion_mapa').value = data.formatted_address || 'Ubicación desde Google Maps';
+                const lat = parseFloat(data.lat);
+                const lng = parseFloat(data.lng);
+                const direccion = data.direccion || data.place_name || "";
+                aplicarUbicacionEnMapa(lat, lng, direccion);
             } else {
-                alert("No se pudo obtener la ubicación desde el enlace.");
+                alert(
+                    data.error ||
+                        "No se pudo obtener la ubicación desde el enlace.",
+                );
             }
         })
         .catch((err) => {
@@ -1298,31 +1624,69 @@ function resolverUrlMapa(url) {
 }
 
 function geocodificardireccion(lat, long) {
-    const geocoder = new google.maps.Geocoder();
-    geocoder.geocode(
-        { location: { lat: parseInt(lat), lng: parseInt(long) } },
-        (results, status) => {
-            if (status === "OK") {
-                if (results[0]) {
-                    let direccion = results[0].formatted_address;
-                    document.getElementById("latitud").value = lat.toFixed(6);
-                    document.getElementById("longitud").value = long.toFixed(6);
+    const latNum = parseFloat(lat);
+    const lngNum = parseFloat(long);
 
-                    document.getElementById("direccion_entrega").value =
-                        direccion;
+    if (isNaN(latNum) || isNaN(lngNum)) return;
+
+    if (typeof google !== "undefined" && google.maps && google.maps.Geocoder) {
+        const geocoder = new google.maps.Geocoder();
+        geocoder.geocode(
+            { location: { lat: latNum, lng: lngNum } },
+            (results, status) => {
+                if (status === "OK" && results && results[0]) {
+                    let direccion = results[0].formatted_address;
+                    const inputLat = document.getElementById("latitud");
+                    if (inputLat) inputLat.value = latNum.toFixed(6);
+
+                    const inputLng = document.getElementById("longitud");
+                    if (inputLng) inputLng.value = lngNum.toFixed(6);
+
+                    actualizarDireccionInput(direccion);
+                    const dirMapa = document.getElementById("direccion_mapa");
+                    if (dirMapa) dirMapa.value = direccion;
                 } else {
-                    console.log("No se encontró dirección");
+                    fallbackReverseNominatim(latNum, lngNum);
                 }
-            } else {
-                console.error("Error en Geocoder:", status);
+            },
+        );
+    } else {
+        fallbackReverseNominatim(latNum, lngNum);
+    }
+}
+
+function fallbackReverseNominatim(lat, lng) {
+    fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`,
+    )
+        .then((res) => res.json())
+        .then((data) => {
+            if (data && data.display_name) {
+                actualizarDireccionInput(data.display_name);
+                const dirMapa = document.getElementById("direccion_mapa");
+                if (dirMapa) dirMapa.value = data.display_name;
             }
-        },
+        })
+        .catch((err) => {
+            console.warn("Error en reverse Nominatim:", err);
+        });
+}
+
+function esUrlGoogleMaps(url) {
+    if (!url || typeof url !== "string") return false;
+    const trimmed = url.trim();
+    return /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|(www\.)?google\.[a-z.]+\/maps|maps\.google\.[a-z.]+)\/.+/i.test(
+        trimmed,
     );
 }
 
 function esShortUrlGoogleMaps(url) {
-    const regex = /^https?:\/\/maps\.app\.goo\.gl\/.+$/i;
-    return regex.test(url);
+    return esUrlGoogleMaps(url);
+}
+
+function esTextoCoordenadas(texto) {
+    if (!texto || typeof texto !== "string") return false;
+    return /^\s*(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/.test(texto.trim());
 }
 
 function formatearDireccion(raw) {
@@ -1366,6 +1730,7 @@ function sobrePesoViaje() {
         'input[name="contenedorTabs"]:checked',
     );
 
+    if (!tabSelected) return;
     initContenedores(tabSelected.value);
 
     let tipoViajeSelected = document.querySelector(
@@ -1377,12 +1742,17 @@ function sobrePesoViaje() {
             ? 0
             : parseFloat(ContenedorB["sobrepeso"] || 0);
     let viajeSobrePeso = parseFloat(ContenedorA["sobrepeso"] || 0) + sobrePesoB;
-    sobrePesoViajeInput.value = viajeSobrePeso;
-    let precio = reverseMoneyFormat(precioSobrePesoInpu.value);
+    let precio = 0;
+    if (sobrePesoViajeInput) {
+        sobrePesoViajeInput.value = viajeSobrePeso;
+        precio = reverseMoneyFormat(precioSobrePesoInpu.value);
+    }
 
-    totalSobrePesoViaje.value = moneyFormat(
-        parseFloat(viajeSobrePeso || 0) * parseFloat(precio || 0),
-    );
+    if (totalSobrePesoViaje) {
+        totalSobrePesoViaje.value = moneyFormat(
+            parseFloat(viajeSobrePeso || 0) * parseFloat(precio || 0),
+        );
+    }
 
     var sobrePesoProveedor = document.getElementById(
         "cantidad_sobrepeso_proveedor",
@@ -1441,9 +1811,9 @@ async function getContenedoresOnFull() {
         .getAttribute("content");
     let referencia = document.querySelector("#referencia_full");
 
-    let uuid = referencia.textContent;
+    let uuid = referencia ? referencia.textContent.trim() : "";
 
-    if (uuid.length == 0) return false;
+    if (!uuid || uuid.length == 0) return false;
     let ContenedorFields = ContenedorA;
 
     await $.ajax({
@@ -1452,11 +1822,13 @@ async function getContenedoresOnFull() {
         data: { _token, uuid },
         beforeSend: () => {},
         success: (response) => {
-            ContenedorA = response[0];
-            ContenedorB = response[1];
+            if (response && response.length >= 2) {
+                ContenedorA = response[0];
+                ContenedorB = response[1];
 
-            sobrePesoViaje();
-            calcularTotal();
+                sobrePesoViaje();
+                calcularTotal();
+            }
         },
         error: () => {},
     });
@@ -1563,7 +1935,9 @@ function showInfoContenedor(Contenedor) {
     });
 
     localStorage.setItem("numContenedor", fieldsContenedor["num_contenedor"]);
-    getFilesContenedor();
+    if (typeof getFilesContenedor === "function") {
+        getFilesContenedor();
+    }
 
     calcularTotal();
     valorSobrePrecioContenedor();
@@ -1593,6 +1967,16 @@ async function validarContenedores(Contenedor) {
     if (!passValidation) return passValidation;
 
     //Validaciones con condicionantes
+    const pesoContVal = parseFloat(fieldsContenedor["peso_contenedor"]);
+    if (isNaN(pesoContVal) || pesoContVal <= 0 || pesoContVal > MAX_PESO_CONTENEDOR_TON) {
+        Swal.fire(
+            `Peso de Contenedor inválido en "${Contenedor}"`,
+            `El Peso del Contenedor debe expresarse en toneladas (mayor a 0 y máximo ${MAX_PESO_CONTENEDOR_TON} toneladas). Valor capturado: ${fieldsContenedor["peso_contenedor"] || 0}`,
+            "warning"
+        );
+        return false;
+    }
+
     /*let sobrePeso = fieldsContenedor['sobrepeso'];
    let precioSobrePeso = fieldsContenedor['precio_sobre_peso'];
    if(sobrePeso > 0 && precioSobrePeso.length <= 0){
@@ -1675,9 +2059,25 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
     if (!passValidation) return passValidation;
 
     //Validaciones con condicionantes
-    let sobrePeso = document.getElementById("sobrepeso").value;
-    let precioSobrePeso = document.getElementById("precio_sobre_peso").value;
-    if (sobrePeso > 0 && precioSobrePeso.length <= 0) {
+    const pesoContenedorField = document.getElementById("peso_contenedor");
+    if (pesoContenedorField) {
+        const pesoVal = parseFloat(pesoContenedorField.value);
+        if (isNaN(pesoVal) || pesoVal <= 0 || pesoVal > MAX_PESO_CONTENEDOR_TON) {
+            Swal.fire(
+                "Peso de Contenedor inválido",
+                `El Peso del Contenedor debe expresarse en toneladas (mayor a 0 y máximo ${MAX_PESO_CONTENEDOR_TON} toneladas). Verifique que no haya capturado kilogramos o un número de folio.`,
+                "warning"
+            );
+            pesoContenedorField.classList.add("is-invalid");
+            setTimeout(() => pesoContenedorField.focus(), 300);
+            return false;
+        }
+        pesoContenedorField.classList.remove("is-invalid");
+    }
+
+    let sobrePeso = document.getElementById("sobrepeso")?.value ?? "0";
+    let precioSobrePeso = document.getElementById("precio_sobre_peso")?.value ?? "0";
+    if (parseFloat(sobrePeso) > 0 && String(precioSobrePeso).trim().length <= 0) {
         Swal.fire(
             "El campo Precio Sobre Peso es obligatorio",
             "Parece que no ha proporcionado información en el campo Precio Sobre Peso",
@@ -1686,17 +2086,24 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
         return false;
     }
 
+    // Recalcular totales justo antes de armar el payload (cubre Enter sin blur)
+    if (typeof calcularTotal === "function") {
+        calcularTotal(actionFrm || "crear");
+    }
+
     const formData = {};
 
     formFields.forEach((item) => {
         var input = item.field;
         var inputValue = document.getElementById(input);
+        if (input === "total" && document.getElementById("total1")) {
+            inputValue = document.getElementById("total1");
+        }
         if (inputValue && item.master == true) {
             if (item.type == "money") {
-                formData[input] =
-                    inputValue.value.length > 0
-                        ? parseFloat(reverseMoneyFormat(inputValue.value))
-                        : 0;
+                var cleanMoney = reverseMoneyFormat(inputValue.value).trim();
+                var parsedMoney = parseFloat(cleanMoney);
+                formData[input] = !isNaN(parsedMoney) ? parsedMoney : 0;
             } else {
                 formData[input] = inputValue.value;
             }
@@ -1706,7 +2113,7 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
     /**Si estamos editando y tiene asignado un proveedor... validar campos de proveedor */
     if (actionFrm == "edit") {
         var passValidation = formFieldsProveedor.every((item) => {
-            var field = document.getElementById(item.field);
+            var field = document.getElementById(item.id);
             if (field) {
                 if (item.required === true && field.value.length == 0) {
                     Swal.fire(
@@ -1728,10 +2135,9 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
             var inputValue = document.getElementById(input);
             if (inputValue) {
                 if (item.type == "money") {
-                    formData[input] =
-                        inputValue.value.length > 0
-                            ? parseFloat(reverseMoneyFormat(inputValue.value))
-                            : 0;
+                    var cleanProvMoney = reverseMoneyFormat(inputValue.value).trim();
+                    var parsedProvMoney = parseFloat(cleanProvMoney);
+                    formData[input] = !isNaN(parsedProvMoney) ? parsedProvMoney : 0;
                 } else {
                     formData[input] = inputValue.value;
                 }
@@ -1747,21 +2153,40 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
     formData["Contenedores"] = contenedores;
     formData["TipoCotizacion"] = tipoCotizacion;
     formData["sobrePeso"] = sobrePeso;
-    formData["precioSobrePeso"] = reverseMoneyFormat(precioSobrePeso);
+    var cleanPrecioSobrePeso = reverseMoneyFormat(precioSobrePeso).trim();
+    formData["precioSobrePeso"] =
+        cleanPrecioSobrePeso && !isNaN(parseFloat(cleanPrecioSobrePeso))
+            ? parseFloat(cleanPrecioSobrePeso)
+            : 0;
     //coordenadas para comparacion
-    formData["latitud"] = document.getElementById("latitud")?.value ?? null;
-    formData["longitud"] = document.getElementById("longitud")?.value ?? null;
+
+    //nueva cvalidacion de sellecion de lat y lng en mapa , si no no dejar guardar la cotizacion
+    let latitud = document.getElementById("latitud")?.value ?? null;
+    let longitud = document.getElementById("longitud")?.value ?? null;
+
+    if ((latitud && !longitud) || (!latitud && longitud)) {
+        Swal.fire(
+            "Coordenadas incompletas",
+            "Parece que ha proporcionado solo una coordenada, por favor asegúrese de seleccionar ambos valores de latitud y longitud en el mapa.",
+            "warning",
+        );
+        return false;
+    }
+
+    //
+
+    formData["latitud"] = latitud;
+    formData["longitud"] = longitud;
     formData["direccion_mapa"] =
         document.getElementById("direccion_mapa")?.value ?? null;
     formData["fecha_seleccion"] =
         document.getElementById("fecha_seleccion")?.value ?? null;
 
-    formData["latitud"] = document.getElementById("latitud")?.value ?? null;
-    formData["longitud"] = document.getElementById("longitud")?.value ?? null;
-    formData["direccion_mapa"] =
-        document.getElementById("direccion_mapa")?.value ?? null;
-    formData["fecha_seleccion"] =
-        document.getElementById("fecha_seleccion")?.value ?? null;
+    formData["retencion_automatica"] =
+        document.getElementById("retencion_automatica")?.checked ?? null;
+
+    formData["observaciones_edo_cuenta"] =
+        document.getElementById("observaciones_edo_cuenta")?.value ?? null;
 
     $.ajax({
         url: url,
@@ -1777,18 +2202,20 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
                 },
             );
         },
-        error: function () {
-            Swal.fire(
-                "Error",
-                "Ha ocurrido un error, intentelo nuevamente",
-                "error",
-            );
+        error: function (xhr) {
+            const msg =
+                xhr?.responseJSON?.Mensaje ||
+                xhr?.responseJSON?.message ||
+                "Ha ocurrido un error, intentelo nuevamente";
+            Swal.fire("Error", msg, "error");
         },
     });
 });
 
 $("#cotizacionCreate").on("submit", function (e) {
     e.preventDefault();
+    if (cotizacionSaveInProgress) return false;
+
     var form = $(this);
     var url = form.attr("action");
 
@@ -1833,6 +2260,22 @@ $("#cotizacionCreate").on("submit", function (e) {
     if (!passValidation) return passValidation;
 
     //Validaciones con condicionantes
+    const pesoContenedorField = document.getElementById("peso_contenedor");
+    if (pesoContenedorField) {
+        const pesoVal = parseFloat(pesoContenedorField.value);
+        if (isNaN(pesoVal) || pesoVal <= 0 || pesoVal > MAX_PESO_CONTENEDOR_TON) {
+            Swal.fire(
+                "Peso de Contenedor inválido",
+                `El Peso del Contenedor debe expresarse en toneladas (mayor a 0 y máximo ${MAX_PESO_CONTENEDOR_TON} toneladas). Verifique que no haya capturado kilogramos o un número de folio.`,
+                "warning"
+            );
+            pesoContenedorField.classList.add("is-invalid");
+            setTimeout(() => pesoContenedorField.focus(), 300);
+            return false;
+        }
+        pesoContenedorField.classList.remove("is-invalid");
+    }
+
     let sobrePeso = document.getElementById("sobrepeso").value;
     let precioSobrePeso = document.getElementById("precio_sobre_peso").value;
     if (sobrePeso > 0 && precioSobrePeso.length <= 0) {
@@ -1867,177 +2310,294 @@ $("#cotizacionCreate").on("submit", function (e) {
     formData["id_cliente"] = $("#id_cliente").val();
     formData["id_subcliente"] = selectSubClient.value;
 
+    //documentos (compatible con jQuery FileUploader y native input.files)
+    const obtenerArchivoSeleccionado = (idInput) => {
+        const input = document.getElementById(idInput);
+        if (!input) return null;
+
+        const uploader = $.fileuploader?.getInstance(input);
+        const archivoElegido = uploader
+            ?.getChoosedFiles?.()
+            .find((item) => item.file instanceof File);
+
+        return archivoElegido?.file || input.files?.[0] || null;
+    };
+
+    const boletaFile = obtenerArchivoSeleccionado("BoletaLib");
+    const dodaFile = obtenerArchivoSeleccionado("Doda");
+    const ccpFile = obtenerArchivoSeleccionado("CCP");
+
+    if (boletaFile) {
+        formData["boleta_liberacion_file"] = boletaFile;
+    }
+
+    if (dodaFile) {
+        formData["doda_file"] = dodaFile;
+    }
+
+    if (ccpFile) {
+        formData["ccp_file"] = ccpFile;
+    }
+
+    //nueva cvalidacion de sellecion de lat y lng en mapa , si no no dejar guardar la cotizacion
+    let latitud = document.getElementById("latitud")?.value ?? null;
+    let longitud = document.getElementById("longitud")?.value ?? null;
+
+    const latVacia =
+        latitud === null ||
+        latitud === undefined ||
+        latitud.toString().trim() === "";
+
+    const lngVacia =
+        longitud === null ||
+        longitud === undefined ||
+        longitud.toString().trim() === "";
+
+    if (latVacia && lngVacia) {
+        Swal.fire(
+            "Sin coordenadas",
+            "Por favor selecciona un punto en el mapa.",
+            "warning",
+        );
+        return false;
+    }
+
+    if ((latVacia && !lngVacia) || (!latVacia && lngVacia)) {
+        Swal.fire(
+            "Coordenadas incompletas",
+            "Debes seleccionar tanto latitud como longitud.",
+            "warning",
+        );
+        return false;
+    }
+
+    const lat = Number(latitud);
+    const lng = Number(longitud);
+
+    const fueraDeMexico =
+        isNaN(lat) ||
+        isNaN(lng) ||
+        lat < 14 ||
+        lat > 33 ||
+        lng < -118 ||
+        lng > -86;
+
+    if (fueraDeMexico) {
+        Swal.fire(
+            "Coordenadas fuera de rango",
+            "Selecciona un punto dentro de México.",
+            "warning",
+        );
+        return false;
+    }
+
     //
-    formData["latitud"] = document.getElementById("latitud")?.value ?? null;
-    formData["longitud"] = document.getElementById("longitud")?.value ?? null;
+
+    formData["latitud"] = latitud;
+    formData["longitud"] = longitud;
     formData["direccion_mapa"] =
         document.getElementById("direccion_mapa")?.value ?? null;
     formData["fecha_seleccion"] =
         document.getElementById("fecha_seleccion")?.value ?? null;
+
     formData["modifico_informacion"] =
         document.getElementById("modifico_informacion")?.value ?? 0;
 
     //Obtenemos el UUID si es que ya se habia iniciado una cotizacion
     var uuid = localStorage.getItem("uuid");
-    //Validaciones MEC
     if (uuid != null) {
         formData["uuid"] = uuid;
-
-        passValidation = formFieldsBloque.every((item) => {
-            let trigger = item.trigger;
-            let field = document.getElementById(item.field);
-
-            if (trigger != "none") {
-                let primaryField = document.getElementById(trigger);
-                if (primaryField.value.length > 0 && field.value.length == 0) {
-                    Swal.fire(
-                        "El campo " + item.label + " es obligatorio",
-                        "Parece que no ha proporcionado información en el campo " +
-                            item.label,
-                        "warning",
-                    );
-                    return false;
-                }
-            }
-
-            if (field) {
-                if (item.required === true && field.value.length == 0) {
-                    Swal.fire(
-                        "El campo " + item.label + " es obligatorio",
-                        "Parece que no ha proporcionado información en el campo " +
-                            item.label,
-                        "warning",
-                    );
-                    return false;
-                }
-                formData[item.field] = field.value;
-            }
-
-            return true;
-        });
-
-        if (!passValidation) return passValidation;
-
-        //formFieldsMec
-        passValidation = formFieldsMec.every((item) => {
-            let trigger = item.trigger;
-            let field = document.getElementById(item.field);
-            if (!field) {
-                return true;
-            }
-
-            if (trigger != "none") {
-                let primaryField = document.getElementById(trigger);
-                if (primaryField.value.length > 0 && field.value.length == 0) {
-                    Swal.fire(
-                        "El campo " + item.label + " es obligatorio",
-                        "Parece que no ha proporcionado información en el campo " +
-                            item.label,
-                        "warning",
-                    );
-                    return false;
-                }
-            }
-
-            if (field) {
-                if (item.required === true && field.value.length == 0) {
-                    Swal.fire(
-                        "El campo " + item.label + " es obligatorio",
-                        "Parece que no ha proporcionado información en el campo " +
-                            item.label,
-                        "warning",
-                    );
-                    return false;
-                }
-
-                formData[item.field] = field.value;
-            }
-
-            return true;
-        });
-
-        if (!passValidation) return passValidation;
-
-        //Validaciones Facturacion
-        passValidation = formFieldsFacturacion.every((item) => {
-            let trigger = item.trigger;
-            let field = document.getElementById(item.field);
-            if (!field) {
-                return true;
-            }
-
-            if (trigger != "none") {
-                let primaryField = document.getElementById(trigger);
-                if (primaryField.value.length > 0 && field.value.length == 0) {
-                    Swal.fire(
-                        "El campo " + item.label + " es obligatorio",
-                        "Parece que no ha proporcionado información en el campo " +
-                            item.label,
-                        "warning",
-                    );
-                    return false;
-                }
-            }
-
-            if (field) {
-                if (item.required === true && field.value.length == 0) {
-                    Swal.fire(
-                        "El campo " + item.label + " es obligatorio",
-                        "Parece que no ha proporcionado información en el campo " +
-                            item.label,
-                        "warning",
-                    );
-                    return false;
-                }
-            }
-
-            formData[item.field] = field.value;
-            return true;
-        });
-
-        if (!passValidation) return passValidation;
     }
+
+    //Validaciones Bloque
+    passValidation = formFieldsBloque.every((item) => {
+        let trigger = item.trigger;
+        let field = document.getElementById(item.field);
+
+        if (trigger != "none") {
+            let primaryField = document.getElementById(trigger);
+            if (
+                primaryField &&
+                primaryField.value.length > 0 &&
+                field &&
+                field.value.length == 0
+            ) {
+                Swal.fire(
+                    "El campo " + item.label + " es obligatorio",
+                    "Parece que no ha proporcionado información en el campo " +
+                        item.label,
+                    "warning",
+                );
+                return false;
+            }
+        }
+
+        if (field) {
+            if (item.required === true && field.value.length == 0) {
+                Swal.fire(
+                    "El campo " + item.label + " es obligatorio",
+                    "Parece que no ha proporcionado información en el campo " +
+                        item.label,
+                    "warning",
+                );
+                return false;
+            }
+            formData[item.field] = field.value;
+        }
+
+        return true;
+    });
+
+    if (!passValidation) return passValidation;
+
+    //formFieldsMec
+    passValidation = formFieldsMec.every((item) => {
+        let trigger = item.trigger;
+        let field = document.getElementById(item.field);
+        if (!field) {
+            return true;
+        }
+
+        if (trigger != "none") {
+            let primaryField = document.getElementById(trigger);
+            if (
+                primaryField &&
+                primaryField.value.length > 0 &&
+                field.value.length == 0
+            ) {
+                Swal.fire(
+                    "El campo " + item.label + " es obligatorio",
+                    "Parece que no ha proporcionado información en el campo " +
+                        item.label,
+                    "warning",
+                );
+                return false;
+            }
+        }
+
+        const isHidden = field.closest(".d-none");
+
+        if (field.disabled || field.readOnly || isHidden) return true;
+
+        if (item.required === true && field.value.length == 0) {
+            Swal.fire(
+                "El campo " + item.label + " es obligatorio",
+                "Parece que no ha proporcionado información en el campo " +
+                    item.label,
+                "warning",
+            );
+            return false;
+        }
+
+        formData[item.field] = field.value;
+
+        return true;
+    });
+
+    if (!passValidation) return passValidation;
+
+    //Validaciones Facturacion
+    passValidation = formFieldsFacturacion.every((item) => {
+        let trigger = item.trigger;
+        let field = document.getElementById(item.field);
+        if (!field) {
+            return true;
+        }
+
+        if (trigger != "none") {
+            let primaryField = document.getElementById(trigger);
+            if (
+                primaryField &&
+                primaryField.value.length > 0 &&
+                field.value.length == 0
+            ) {
+                Swal.fire(
+                    "El campo " + item.label + " es obligatorio",
+                    "Parece que no ha proporcionado información en el campo " +
+                        item.label,
+                    "warning",
+                );
+                return false;
+            }
+        }
+
+        const isHidden = field.closest(".d-none");
+        if (field.disabled || field.readOnly || isHidden) return true;
+
+        if (item.required === true && field.value.length == 0) {
+            Swal.fire(
+                "El campo " + item.label + " es obligatorio",
+                "Parece que no ha proporcionado información en el campo " +
+                    item.label,
+                "warning",
+            );
+            return false;
+        }
+
+        formData[item.field] = field.value;
+        return true;
+    });
+
+    if (!passValidation) return passValidation;
+
+    const multipartData = new FormData();
+
+    Object.keys(formData).forEach((key) => {
+        multipartData.append(key, formData[key]);
+    });
+
+    cotizacionSaveInProgress = true;
+    const saveButton = document.getElementById("btnGuardarViaje");
+    if (saveButton) saveButton.disabled = true;
 
     $.ajax({
         url: url,
         type: "post",
-        data: formData,
+        data: multipartData,
+        processData: false,
+        contentType: false,
         beforeSend: function () {},
-        success: function (data) {
-            Swal.fire(data.Titulo, data.Mensaje, data.TMensaje).then(
-                function () {
-                    if (data.TMensaje == "success") {
-                        localStorage.setItem(
-                            "numContenedor",
-                            formData["num_contenedor"],
-                        );
-                        var uuid = localStorage.getItem("uuid");
-                        if (uuid) {
-                            initFileUploader();
-                            setTimeout(() => {
-                                document
-                                    .getElementById("noticeFileUploader")
-                                    .classList.add("d-none");
-                                document
-                                    .getElementById("fileUploaderContainer")
-                                    .classList.remove("d-none");
-                            }, 3000);
+        success: async function (data) {
+            try {
+                if (data.TMensaje == "success") {
+                    localStorage.setItem(
+                        "numContenedor",
+                        formData["num_contenedor"],
+                    );
 
-                            if (form.data("sgtCotizacionAction") != "editar") {
-                                form.attr(
-                                    "action",
-                                    `/cotizaciones/single/update/${data.folio}`,
-                                );
-                                form.data("sgtCotizacionAction", "editar");
-                            }
-                        } else {
-                            location.reload();
+                    var uuid = localStorage.getItem("uuid");
+                    if (uuid) {
+                        if (form.data("sgtCotizacionAction") != "editar") {
+                            form.attr(
+                                "action",
+                                `/cotizaciones/single/update/${data.folio}`,
+                            );
+                            form.attr("sgt-cotizacion-action", "editar");
+                            form.data("sgtCotizacionAction", "editar");
                         }
+
+                        await reinicializarFileUploader();
+                        document
+                            .getElementById("noticeFileUploader")
+                            ?.classList.add("d-none");
+                        document
+                            .getElementById("fileUploaderContainer")
+                            ?.classList.remove("d-none");
+                        limpiarEstadoDocumentos();
+                    } else {
+                        location.reload();
                     }
-                },
-            );
+                }
+
+                await Swal.fire(data.Titulo, data.Mensaje, data.TMensaje);
+            } finally {
+                cotizacionSaveInProgress = false;
+                if (saveButton) saveButton.disabled = false;
+            }
         },
         error: function () {
+            cotizacionSaveInProgress = false;
+            if (saveButton) saveButton.disabled = false;
             Swal.fire(
                 "Error",
                 "Ha ocurrido un error, intentelo nuevamente",
@@ -2090,6 +2650,22 @@ $("#cotizacionesUpdate").on("submit", (e) => {
     if (!passValidation) return passValidation;
 
     //Validaciones con condicionantes
+    const pesoContenedorField = document.getElementById("peso_contenedor");
+    if (pesoContenedorField) {
+        const pesoVal = parseFloat(pesoContenedorField.value);
+        if (isNaN(pesoVal) || pesoVal <= 0 || pesoVal > MAX_PESO_CONTENEDOR_TON) {
+            Swal.fire(
+                "Peso de Contenedor inválido",
+                `El Peso del Contenedor debe expresarse en toneladas (mayor a 0 y máximo ${MAX_PESO_CONTENEDOR_TON} toneladas). Verifique que no haya capturado kilogramos o un número de folio.`,
+                "warning"
+            );
+            pesoContenedorField.classList.add("is-invalid");
+            setTimeout(() => pesoContenedorField.focus(), 300);
+            return false;
+        }
+        pesoContenedorField.classList.remove("is-invalid");
+    }
+
     let sobrePeso = document.getElementById("sobrepeso").value;
     let precioSobrePeso = document.getElementById("precio_sobre_peso").value;
     if (sobrePeso > 0 && precioSobrePeso.length <= 0) {
@@ -2105,7 +2681,10 @@ $("#cotizacionesUpdate").on("submit", (e) => {
     formFields.forEach((item) => {
         if (item.type == "money") {
             var field = document.getElementById(item.field);
-            field.value = reverseMoneyFormat(field.value);
+            if (field) {
+                var rev = reverseMoneyFormat(field.value).trim();
+                field.value = (!rev || isNaN(parseFloat(rev))) ? 0 : rev;
+            }
         }
     });
 
@@ -2113,7 +2692,8 @@ $("#cotizacionesUpdate").on("submit", (e) => {
         if (item.type == "money") {
             var field = document.getElementById(item.id);
             if (field) {
-                field.value = reverseMoneyFormat(field.value);
+                var rev = reverseMoneyFormat(field.value).trim();
+                field.value = (!rev || isNaN(parseFloat(rev))) ? 0 : rev;
             }
         }
     });
