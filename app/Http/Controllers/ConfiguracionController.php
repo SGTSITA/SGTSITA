@@ -4,26 +4,48 @@ namespace App\Http\Controllers;
 
 use App\Models\Configuracion;
 use Illuminate\Http\Request;
-use DB;
-use Session;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Session;
 
 class ConfiguracionController extends Controller
 {
-    public function index(Request $request ,$id)
+    private function autorizarConfiguracion($id): void
     {
-        $configuracion = Configuracion::find($id);
+        $user = Auth::user();
+        if (!$user) {
+            abort(401, 'No autenticado');
+        }
+
+        if ((int) $user->es_admin === 1) {
+            return;
+        }
+
+        $configPropiaId = $user->Empresa?->Configuracion?->id;
+        if (!$configPropiaId || (int) $id !== (int) $configPropiaId) {
+            abort(403, 'No autorizado para acceder a esta configuración');
+        }
+    }
+
+    public function index(Request $request, $id)
+    {
+        $this->autorizarConfiguracion($id);
+
+        $configuracion = Configuracion::findOrFail($id);
 
         return view('configuracion.index', compact('configuracion'));
     }
 
-    public function update(Request $request,$id)
+    public function update(Request $request, $id)
     {
+        $this->autorizarConfiguracion($id);
+
         $this->validate($request, [
             'nombre_sistema' => 'required',
             'color_principal' => 'required',
         ]);
 
-        $configuracion = Configuracion::find($id);
+        $configuracion = Configuracion::findOrFail($id);
         $configuracion->nombre_sistema = $request->get('nombre_sistema');
         $configuracion->color_principal = $request->get('color_principal');
         $configuracion->color_iconos_sidebar = $request->get('color_iconos_sidebar');

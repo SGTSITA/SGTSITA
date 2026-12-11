@@ -20,7 +20,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register()
     {
-//
+        //
     }
 
     /**
@@ -33,12 +33,17 @@ class AppServiceProvider extends ServiceProvider
         view()->composer('*', function ($view) {
 
 
-            if( auth()->user() == null){
-                $configuracion = Configuracion::first();
+            $configuracion = null;
+            try {
+                $user = auth()->user();
 
-            }else{
-                $configuracion = auth()->user()->Empresa->Configuracion;
-
+                if (!$user || !$user->Empresa) {
+                    $configuracion = Configuracion::first();
+                } else {
+                    $configuracion = $user->Empresa->Configuracion ?? Configuracion::first();
+                }
+            } catch (\Throwable $t) {
+                $configuracion = null;
             }
 
             $view->with(['configuracion' => $configuracion]);
