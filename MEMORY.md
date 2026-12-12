@@ -2,6 +2,10 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Fix Cierre de Sesión Continuo (`sessionAutoLogout.js` + `/session/keep-alive`) y Carga de Documentos Viajes Foráneos:**
+  - En `routes/web.php` (`/session/keep-alive`) y `public/js/sgt/common/sessionAutoLogout.js`: cambiado keep-alive de `POST` a `GET` (evitando cierres falsos por `419` CSRF desfasado entre pestañas) devolviendo `csrf_token` fresco que actualiza `<meta name="csrf-token">` e inputs `_token`; ante un `419` en `fetch`/XHR verifica con `GET /session/keep-alive` si la sesión realmente expiró antes de expulsar al login, y solo actualiza `STORAGE_SERVER_SYNC_KEY` cuando `resp.ok`.
+  - En `public/js/sgt/cotizaciones/cotizacion-fileuploader-preload.js` (`/viajes/editar` foráneo): homologado con local eliminando bloqueo `limit: 1` (reemplazo automático del archivo precargado en `onSelect`), leyendo `numContenedor` desde el DOM (`#num_contenedor`) para soporte multi-pestaña y detectando archivos arrastrados vía `getChoosedFiles()` en `validarDocumentos()`.
+  - En `public/assets/metronic/fileuploader/cotizacion-cliente-externo.js` (`/viajes/file-manager` foráneo): lectura dinámica de `.CheckTypeFile:checked` (`obtenerConfigDocumentoSeleccionado()`) y `<meta name="csrf-token">` actualizado en `beforeSend`/`getUploadConfig()`.
 - **Spec 035 (Panel de Administración y Diagnóstico GPS — `/admin/gps-monitor`):**
   - Creado `app/Services/GpsAdminService.php`, `app/Http/Requests/ProbarConexionGpsRequest.php` y Thin Controller `app/Http/Controllers/GpsAdminController.php` (exclusivo `es_admin === 1`, `403` para no-admins).
   - Rutas `/admin/gps-monitor/*` en `routes/web.php` y enlace **Configuraciones → Administrar GPS** en `resources/views/layouts/sidebar.blade.php`.

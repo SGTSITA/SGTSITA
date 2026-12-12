@@ -120,6 +120,17 @@ function generarPreloadArchivo(file) {
 |--------------------------------------------------------------------------
 */
 
+function obtenerNumContenedorForaneoActual() {
+    const input = document.getElementById("num_contenedor");
+    if (input && input.value && input.value.trim() !== "") {
+        return input.value.trim();
+    }
+    if (window.currentNumContenedor && String(window.currentNumContenedor).trim() !== "") {
+        return String(window.currentNumContenedor).trim();
+    }
+    return (localStorage.getItem("numContenedor") || "").trim();
+}
+
 function initSingleFileUploader(config, preloadFile = null) {
     const input = $(config.input);
 
@@ -135,13 +146,24 @@ function initSingleFileUploader(config, preloadFile = null) {
 
     input.fileuploader({
         enableApi: true,
-        limit: 1,
-
         addMore: false,
-
         theme: "dragdrop",
-
         files: preloadFile ? [preloadFile] : null,
+
+        onSelect: function (item, listEl, parentEl, newInputEl, inputEl) {
+            const api = $.fileuploader.getInstance(inputEl);
+            if (api) {
+                const items = api.getFiles();
+                items.forEach((existing) => {
+                    if (existing !== item) {
+                        api.remove(existing);
+                    }
+                });
+            }
+            if (frm?.getAttribute("sgt-cotizacion-action") === "editar") {
+                marcarDocumentosPendientes();
+            }
+        },
 
         changeInput:
             '<div class="fileuploader-input">' +
@@ -181,7 +203,7 @@ function initFileUploader() {
     if (fileUploaderInitPromise) return fileUploaderInitPromise;
 
     fileUploaderInitPromise = (async () => {
-        const numContenedor = localStorage.getItem("numContenedor");
+        const numContenedor = obtenerNumContenedorForaneoActual();
         const archivos = numContenedor ? await consultarArchivos(numContenedor) : [];
 
         Object.keys(documentosConfig).forEach((key) => {
@@ -208,7 +230,7 @@ async function reinicializarFileUploader() {
         await fileUploaderInitPromise;
     }
 
-    const numContenedor = localStorage.getItem("numContenedor");
+    const numContenedor = obtenerNumContenedorForaneoActual();
     const archivos = numContenedor ? await consultarArchivos(numContenedor) : [];
 
     Object.values(documentosConfig).forEach((config) => {
@@ -250,7 +272,10 @@ function validarDocumentos() {
 
     for (const key in documentosConfig) {
         const config = documentosConfig[key];
-        const archivo = document.querySelector(config.input)?.files?.length > 0;
+        const inputEl = document.querySelector(config.input);
+        const uploader = inputEl ? $.fileuploader?.getInstance(inputEl) : null;
+        const choosed = uploader?.getChoosedFiles?.() || [];
+        const archivo = choosed.length > 0 || (inputEl?.files?.length > 0);
 
         if (config.requiereFolio && archivo) {
             const folio = getFolioDocumento(key);

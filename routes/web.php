@@ -71,7 +71,11 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
     Route::get('signout', [App\Http\Controllers\CustomAuthController::class, 'signOut'])->name('signout');
     Route::match(['get', 'post'], '/session/keep-alive', function (\Illuminate\Http\Request $request) {
         session(['last_user_activity_at' => time()]);
-        return response()->json(['ok' => true, 'timestamp' => time()]);
+        return response()->json([
+            'ok' => true,
+            'timestamp' => time(),
+            'csrf_token' => csrf_token(),
+        ]);
     })->name('session.keepalive');
 
     Route::post('/cambiar-empresa', [App\Http\Controllers\UserController::class, 'cambiarEmpresa'])
