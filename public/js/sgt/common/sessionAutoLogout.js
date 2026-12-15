@@ -3,9 +3,22 @@
     const logoutUrl = window.SGT_LOGOUT_URL;
     const loginUrl = window.SGT_LOGIN_URL;
     const keepAliveUrl = window.SGT_KEEPALIVE_URL || "/session/keep-alive";
-    const csrfToken = document.querySelector(
-        'meta[name="csrf-token"]',
-    )?.content;
+    function obtenerCsrfActual() {
+        return (
+            document.querySelector('meta[name="csrf-token"]')?.content || ""
+        );
+    }
+
+    function actualizarCsrfEnDom(nuevoToken) {
+        if (!nuevoToken) return;
+        const meta = document.querySelector('meta[name="csrf-token"]');
+        if (meta) {
+            meta.setAttribute("content", nuevoToken);
+        }
+        document
+            .querySelectorAll('input[name="_token"]')
+            .forEach((inp) => (inp.value = nuevoToken));
+    }
 
     if (!logoutUrl || !loginUrl) {
         console.warn("No se configuró SGT_LOGOUT_URL o SGT_LOGIN_URL.");
@@ -136,33 +149,45 @@
         programarCierreSesion();
     }
 
-    async function enviarKeepAliveServidor() {
-        if (keepAliveInFlight) return;
+    async function enviarKeepAliveServidor(forzar = false) {
+        if (keepAliveInFlight) return false;
 
         const ahora = Date.now();
         const ultimaSync = obtenerUltimaSincronizacionServidor();
-        if (ahora - ultimaSync < SERVER_KEEPALIVE_INTERVAL_MS) {
-            return;
+        if (!forzar && ahora - ultimaSync < SERVER_KEEPALIVE_INTERVAL_MS) {
+            return true;
         }
 
         keepAliveInFlight = true;
         try {
-            localStorage.setItem(STORAGE_SERVER_SYNC_KEY, String(ahora));
-            await fetch(keepAliveUrl, {
-                method: "POST",
+            const resp = await originalFetchRef(keepAliveUrl, {
+                method: "GET",
                 headers: {
-                    "X-CSRF-TOKEN": csrfToken || "",
                     "X-Requested-With": "XMLHttpRequest",
                     "X-SGT-Map-Tracking": hayRastreoMapaActivoEnCualquierPestana()
                         ? "1"
                         : "0",
                     Accept: "application/json",
-                    "Content-Type": "application/json",
                 },
                 credentials: "same-origin",
             });
+
+            if (resp.ok) {
+                localStorage.setItem(STORAGE_SERVER_SYNC_KEY, String(Date.now()));
+                const data = await resp.clone().json().catch(() => null);
+                if (data?.csrf_token) {
+                    actualizarCsrfEnDom(data.csrf_token);
+                }
+                return true;
+            }
+
+            if (resp.status === 401 || resp.status === 419) {
+                return false;
+            }
+            return true;
         } catch (e) {
             // Silencioso en caso de desconexión temporal
+            return true;
         } finally {
             keepAliveInFlight = false;
         }
@@ -200,10 +225,10 @@
 
     async function cerrarSesionPorTiempo() {
         try {
-            await fetch(logoutUrl, {
+            await originalFetchRef(logoutUrl, {
                 method: "POST",
                 headers: {
-                    "X-CSRF-TOKEN": csrfToken,
+                    "X-CSRF-TOKEN": obtenerCsrfActual(),
                     Accept: "application/json",
                     "Content-Type": "application/json",
                 },
@@ -219,10 +244,10 @@
         window.location.href = loginUrl;
     }
 
-    function manejarRespuestaExpirada(response) {
+    async function manejarRespuestaExpirada(response) {
         if (!response) return;
 
-        if (response.status === 401 || response.status === 419) {
+        if (response.status === 401) {
             if (hayRastreoMapaActivoEnCualquierPestana()) {
                 return;
             }
@@ -235,6 +260,26 @@
                 .catch(() => {
                     window.location.href = loginUrl;
                 });
+            return;
+        }
+
+        if (response.status === 419) {
+            if (hayRastreoMapaActivoEnCualquierPestana()) {
+                return;
+            }
+            // Verificar con GET keep-alive si la sesión realmente expiró o si solo fue CSRF desactualizado
+            const sesionViva = await enviarKeepAliveServidor(true);
+            if (!sesionViva) {
+                response
+                    .clone()
+                    .json()
+                    .then((data) => {
+                        window.location.href = data?.redirect || loginUrl;
+                    })
+                    .catch(() => {
+                        window.location.href = loginUrl;
+                    });
+            }
         }
     }
 
@@ -271,11 +316,11 @@
         }
     }
 
-    if (window.fetch) {
-        const originalFetch = window.fetch;
+    const originalFetchRef = window.fetch ? window.fetch.bind(window) : null;
 
+    if (originalFetchRef) {
         window.fetch = async function (...args) {
-            const response = await originalFetch.apply(this, args);
+            const response = await originalFetchRef.apply(this, args);
 
             if (esRequestMismoOrigen(args[0])) {
                 manejarRespuestaExpirada(response);
@@ -313,9 +358,20 @@
                     return;
                 }
 
-                if (this.status === 401 || this.status === 419) {
+                if (this.status === 401) {
                     if (!hayRastreoMapaActivoEnCualquierPestana()) {
                         window.location.href = loginUrl;
+                    }
+                    return;
+                }
+
+                if (this.status === 419) {
+                    if (!hayRastreoMapaActivoEnCualquierPestana()) {
+                        enviarKeepAliveServidor(true).then((viva) => {
+                            if (!viva) {
+                                window.location.href = loginUrl;
+                            }
+                        });
                     }
                     return;
                 }

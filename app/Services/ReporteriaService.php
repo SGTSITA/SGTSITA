@@ -218,9 +218,7 @@ class ReporteriaService
             $textoUnidad = 'SIN UNIDAD ASIGNADA';
             if ($d->id_camion) {
                 $codigo = $d->camion_codigo ?: ($d->camion_placas ?: 'UNIDAD #' . $d->id_camion);
-                $marca = $d->camion_marca ?: 'TRACTO';
-                $placas = $d->camion_placas ?: 'S/P';
-                $textoUnidad = trim("{$codigo} - {$marca} [{$placas}]");
+                $textoUnidad = trim((string) $codigo);
             }
 
             $Columns = [
@@ -309,9 +307,7 @@ class ReporteriaService
 
             if ($eq) {
                 $codigo = $eq->id_equipo ?: ($eq->placas ?: 'UNIDAD #' . $eq->id);
-                $marca = $eq->marca ?: 'TRACTO';
-                $placas = $eq->placas ?: 'S/P';
-                $gasto->unidad_texto = trim("{$codigo} - {$marca} [{$placas}]");
+                $gasto->unidad_texto = trim((string) $codigo);
                 $gasto->equipo_id_resuelto = $eq->id;
             } else {
                 $gasto->unidad_texto = 'SIN UNIDAD ASIGNADA';

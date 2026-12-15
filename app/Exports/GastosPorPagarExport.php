@@ -80,9 +80,7 @@ class GastosPorPagarExport implements FromView
                 $textoUnidad = 'SIN UNIDAD ASIGNADA';
                 if ($camion) {
                     $codigo = $camion->id_equipo ?: ($camion->placas ?: 'UNIDAD #' . $camion->id);
-                    $marca = $camion->marca ?: 'TRACTO';
-                    $placas = $camion->placas ?: 'S/P';
-                    $textoUnidad = trim("{$codigo} - {$marca} [{$placas}]");
+                    $textoUnidad = trim((string) $codigo);
                 }
 
                 return [

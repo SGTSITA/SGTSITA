@@ -773,6 +773,20 @@
                         </div>
                     @endcan
 
+                    @can('monitor-gps-adm')
+                        <div class="collapse {{ Request::is('admin/gps-monitor*') ? 'show' : '' }}" id="sistem">
+                            <ul class="nav ms-4">
+                                <li class="nav-item ">
+                                    <a class="nav-link {{ Request::is('admin/gps-monitor*') ? 'active' : '' }}"
+                                        href="{{ route('admin.gps.monitor') }}">
+                                        <span class="sidenav-mini-icon">G</span>
+                                        <span class="sidenav-normal">Administrar GPS</span>
+                                    </a>
+                                </li>
+                            </ul>
+                        </div>
+                    @endcan
+
                 </li>
             @endcan
         </ul>

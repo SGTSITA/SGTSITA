@@ -132,5 +132,15 @@ class Asignaciones extends Model
                 $empresa->id_empresa = Auth::user()->id_empresa;
             }
         });
+
+        static::updated(function (Asignaciones $asignacion) {
+            if (
+                !$asignacion->wasChanged('mensaje_compartido') &&
+                !empty($asignacion->mensaje_compartido) &&
+                $asignacion->wasChanged(\App\Services\PlaneacionService::CAMPOS_ASIGNACION_WHATSAPP)
+            ) {
+                app(\App\Services\PlaneacionService::class)->sincronizarMensajeWhatsAppAsignacion($asignacion);
+            }
+        });
     }
 }

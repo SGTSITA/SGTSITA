@@ -161,10 +161,15 @@ class GpsCompanyController extends Controller
             ?? GpsCompany::resolveIdentifier(null, (int) $r->gps);
         switch ($gpsIdentifier) {
             case GpsCompany::IDENTIFIER_GLOBAL: //Global GPS ok refactor
-                $token = GlobalGpsTrait::getAccessToken(
-                    $credenciales['appkey'] ?? null,
-                    $credenciales['account'] ?? null, true
-                );
+                try {
+                    $token = GlobalGpsTrait::getAccessToken(
+                        $credenciales['appkey'] ?? null,
+                        $credenciales['account'] ?? null, true
+                    );
+                } catch (\Throwable $eGlobal) {
+                    $token = false;
+                    $mensajeError = $eGlobal->getMessage();
+                }
                 break;
 
             case GpsCompany::IDENTIFIER_JIMI: //Jimi GPS refactor ok
@@ -330,8 +335,13 @@ class GpsCompanyController extends Controller
          }
 
         foreach ($proveedorIds as $proveedorId) {
+            $prov = Proveedor::find($proveedorId);
+            if (!$prov) {
+                continue;
+            }
 
-            $empresaIdProv = Proveedor::find($proveedorId)->empresa()->value('id');
+            $empresaIdProv = $prov->empresa()->value('id')
+                ?? ($prov->id_empresa ?: ($empresaId ?: 0));
 
             GpsCompanyProveedor::updateOrCreate(
                 [
@@ -346,7 +356,6 @@ class GpsCompanyController extends Controller
                     'estado' => 1
                 ]
             );
-
         }
         // $config = GpsCompanyProveedor::updateOrCreate(
         //     [

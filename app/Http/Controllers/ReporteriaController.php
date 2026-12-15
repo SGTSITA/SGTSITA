@@ -2098,9 +2098,7 @@ class ReporteriaController extends Controller
             $textoUnidad = 'SIN UNIDAD ASIGNADA';
             if ($cot->id_camion) {
                 $codigo = $cot->camion_codigo ?: ($cot->camion_placas ?: 'UNIDAD #' . $cot->id_camion);
-                $marca = $cot->camion_marca ?: 'TRACTO';
-                $placas = $cot->camion_placas ?: 'S/P';
-                $textoUnidad = trim("{$codigo} - {$marca} [{$placas}]");
+                $textoUnidad = trim((string) $codigo);
             }
 
             return [
@@ -2898,11 +2896,7 @@ public function indexRendimiento()
 
         return [
             'unidad' => $unidad
-                ? trim(
-                    ($unidad->id_equipo ?? 'S/N') .
-                    ($unidad->marca ? ' - ' . $unidad->marca : '') .
-                    ($unidad->placas ? ' - ' . $unidad->placas : '')
-                )
+                ? trim((string) ($unidad->id_equipo ?: ($unidad->placas ?: 'S/N')))
                 : 'S/N',
 
             'fecha_inicio' => Carbon::parse($data['fecha_inicio'])->format('d/m/Y'),
@@ -3201,9 +3195,7 @@ public function indexRendimiento()
             $textoUnidad = 'SIN UNIDAD ASIGNADA';
             if ($item->id_camion) {
                 $codigo = $item->camion_codigo ?: ($item->camion_placas ?: 'UNIDAD #' . $item->id_camion);
-                $marca = $item->camion_marca ?: 'TRACTO';
-                $placas = $item->camion_placas ?: 'S/P';
-                $textoUnidad = trim("{$codigo} - {$marca} [{$placas}]");
+                $textoUnidad = trim((string) $codigo);
             }
 
             $grouped[$groupKey][] = [

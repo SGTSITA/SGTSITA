@@ -373,7 +373,7 @@
         $cotizacionesPorUnidad = $itemsEstadoCuenta->groupBy(function($c) {
             $camion = optional(optional(optional($c->DocCotizacion)->Asignaciones)->Camion);
             if ($camion && ($camion->id_equipo || $camion->placas)) {
-                return $camion->texto_select;
+                return trim((string) ($camion->id_equipo ?: $camion->placas));
             }
             return 'Unidad No Asignada';
         });

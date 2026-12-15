@@ -93,17 +93,37 @@ function obtenerContenedorActualModal() {
     return (localStorage.getItem("numContenedor") || "").trim();
 }
 
+function obtenerCsrfTokenActual() {
+    return (
+        document
+            .querySelector('meta[name="csrf-token"]')
+            ?.getAttribute("content") || _token
+    );
+}
+
+function obtenerConfigDocumentoSeleccionado() {
+    const checked = document.querySelector(".CheckTypeFile:checked");
+    const val = (checked?.value || "").trim().toLowerCase();
+    if (val === "doda") return Doda;
+    if (val === "cartaporte" || val === "carta_porte") return CartaPorte;
+    if (val === "prealta" || val === "pre_alta") return PreAlta;
+    if (val === "boletaliberacion" || val === "boletalib") return BoletaLib;
+    return fileSettings || BoletaLib;
+}
+
 function getUploadConfig() {
     let currentContenedor = obtenerContenedorActualModal();
+    let activeConfig = obtenerConfigDocumentoSeleccionado();
+    fileSettings = activeConfig;
     return {
         url: "/contenedores/files/upload",
         data: {
-            urlRepo: fileSettings.opcion,
+            urlRepo: activeConfig.opcion,
             numContenedor: currentContenedor,
             tipo_documento: document.querySelector(".CheckTypeFile:checked")
                 ?.value,
             folio: document.getElementById("inputFolio")?.value,
-            _token: _token,
+            _token: obtenerCsrfTokenActual(),
         },
         type: "POST",
         enctype: "multipart/form-data",
@@ -128,15 +148,17 @@ function getUploadConfig() {
             }
 
             // Sincronizar datos dinámicos justo antes del envío (siempre desde el DOM de esta pestaña)
+            const activeConfig = obtenerConfigDocumentoSeleccionado();
+            fileSettings = activeConfig;
             if (item && item.upload && item.upload.data) {
-                item.upload.data.urlRepo = fileSettings.opcion;
+                item.upload.data.urlRepo = activeConfig.opcion;
                 item.upload.data.numContenedor = obtenerContenedorActualModal();
                 item.upload.data.tipo_documento = document.querySelector(
                     ".CheckTypeFile:checked",
                 )?.value;
                 item.upload.data.folio =
                     document.getElementById("inputFolio")?.value;
-                item.upload.data._token = _token;
+                item.upload.data._token = obtenerCsrfTokenActual();
             }
 
             return true;

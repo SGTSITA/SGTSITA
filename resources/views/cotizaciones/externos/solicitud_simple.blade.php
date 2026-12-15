@@ -222,7 +222,7 @@
         src="{{ asset('js/sgt/cotizaciones/cotizacion-fileuploader-preload.js') }}?v={{ filemtime(public_path('js/sgt/cotizaciones/cotizacion-fileuploader-preload.js')) }}">
     </script>
     <script
-        src="{{ asset('assets/metronic/fileuploader/cotizacion-cliente-externo.js') }}?v={{ filemtime(public_path('js/sgt/cotizaciones/cotizaciones.js')) }}"
+        src="{{ asset('assets/metronic/fileuploader/cotizacion-cliente-externo.js') }}?v={{ filemtime(public_path('assets/metronic/fileuploader/cotizacion-cliente-externo.js')) }}"
         type="text/javascript"></script>
     <script
         src="{{ asset('js/sgt/cotizaciones/externos.js') }}?v={{ filemtime(public_path('js/sgt/cotizaciones/externos.js')) }}">

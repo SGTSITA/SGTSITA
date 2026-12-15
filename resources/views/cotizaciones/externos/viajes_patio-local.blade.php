@@ -202,7 +202,7 @@
         type="text/javascript"
     ></script>
     <script
-        src="{{ asset('assets/metronic/fileuploader/cotizacion-cliente-externo.js') }}"
+        src="{{ asset('assets/metronic/fileuploader/cotizacion-cliente-externo-local.js') }}?v={{ filemtime(public_path('assets/metronic/fileuploader/cotizacion-cliente-externo-local.js')) }}"
         type="text/javascript"
     ></script>
 
