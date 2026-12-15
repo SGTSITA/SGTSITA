@@ -53,6 +53,10 @@
                 </small>
             </div>
             <div class="d-flex gap-2">
+                <button type="button" id="btnExportarTabActivo" class="btn btn-sm btn-success mb-0"
+                    title="Exporta los datos visibles de la pestaña activa">
+                    <i class="fa fa-download me-1"></i> Exportar
+                </button>
                 <button type="button" id="btnRefrescarTodo" class="btn btn-sm btn-primary mb-0">
                     <i class="fa fa-sync-alt me-1"></i> Actualizar
                 </button>

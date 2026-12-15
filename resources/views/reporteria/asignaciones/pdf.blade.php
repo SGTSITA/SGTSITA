@@ -126,7 +126,7 @@
             if (!$camion) {
                 return 'SIN UNIDAD ASIGNADA';
             }
-            return trim(($camion->id_equipo ?: $camion->placas ?: 'UNIDAD #' . $camion->id) . ' - ' . ($camion->marca ?: 'TRACTO') . ' [' . ($camion->placas ?: 'S/P') . ']');
+            return trim((string) ($camion->id_equipo ?: ($camion->placas ?: 'UNIDAD #' . $camion->id)));
         });
         $grandTotalViajes = 0;
     @endphp

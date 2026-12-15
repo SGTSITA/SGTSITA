@@ -3,6 +3,9 @@
     let pruebaActual = null;
     let ultimoJsonTexto = '{}';
     let modalInstancia = null;
+    let ultimosGlobales = [];
+    let ultimosEquipos = [];
+    let ultimosLogs = [];
 
     function esc(str) {
         return String(str ?? '')
@@ -73,6 +76,7 @@
     }
 
     function renderGlobales(rows) {
+        ultimosGlobales = Array.isArray(rows) ? rows : [];
         const tbody = document.getElementById('tbodyGlobales');
         if (!rows.length) {
             tbody.innerHTML = '<tr><td colspan="9" class="text-center py-4 text-muted">No se encontraron cuentas globales con los filtros actuales.</td></tr>';
@@ -113,6 +117,7 @@
     }
 
     function renderEquipos(rows) {
+        ultimosEquipos = Array.isArray(rows) ? rows : [];
         const tbody = document.getElementById('tbodyEquipos');
         if (!rows.length) {
             tbody.innerHTML = '<tr><td colspan="9" class="text-center py-4 text-muted">No se encontraron equipos personalizados con los filtros actuales.</td></tr>';
@@ -235,15 +240,134 @@
                 : 'No se encontró archivo de log en storage/logs/';
 
             if (!data.lineas || !data.lineas.length) {
+                ultimosLogs = [];
                 consoleBox.innerHTML = '<div class="text-muted">Sin registros GPS que coincidan con los filtros seleccionados.</div>';
                 return;
             }
 
+            ultimosLogs = data.lineas;
             consoleBox.innerHTML = data.lineas.map((l) =>
                 `<div class="gps-log-line gps-log-${esc(l.nivel)}">${esc(l.texto)}</div>`
             ).join('');
         } catch (err) {
+            ultimosLogs = [];
             consoleBox.innerHTML = `<div class="text-danger">Error al leer logs: ${esc(err.message)}</div>`;
+        }
+    }
+
+    function timestampArchivo() {
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+    }
+
+    function csvCell(val, forzarTexto = false) {
+        const s = String(val ?? '').replace(/\r?\n/g, ' ').trim();
+        if (forzarTexto && s !== '' && s !== '-') {
+            return `"=""${s.replace(/"/g, '""')}"""`;
+        }
+        return `"${s.replace(/"/g, '""')}"`;
+    }
+
+    function descargarArchivo(contenido, nombreArchivo, mimeType) {
+        const blob = new Blob([contenido], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = nombreArchivo;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }
+
+    function notificarSinDatos(mensaje) {
+        if (window.Swal) {
+            Swal.fire('Sin datos para exportar', mensaje, 'info');
+        } else {
+            alert(mensaje);
+        }
+    }
+
+    function exportarTabActivo() {
+        const ts = timestampArchivo();
+        const tabGlobalesActivo = document.getElementById('tab-globales')?.classList.contains('active');
+        const tabEquiposActivo = document.getElementById('tab-equipos')?.classList.contains('active');
+        const tabLogsActivo = document.getElementById('tab-logs')?.classList.contains('active');
+
+        if (tabGlobalesActivo) {
+            if (!ultimosGlobales.length) {
+                notificarSinDatos('No hay cuentas globales cargadas con los filtros actuales.');
+                return;
+            }
+            const headers = [
+                'Compañía GPS',
+                'Proveedor',
+                'Empresa',
+                'Usuarios ligados',
+                'Cuenta / AppID',
+                'Estado BD',
+                'Caché Token',
+                'Actualizado',
+            ];
+            const filas = ultimosGlobales.map((r) => [
+                csvCell(r.gps_nombre),
+                csvCell(r.proveedor),
+                csvCell(r.empresa),
+                csvCell(Array.isArray(r.usuarios) && r.usuarios.length ? r.usuarios.join(' | ') : 'Sin usuario vinculado'),
+                csvCell(r.cuenta_publica),
+                csvCell(r.estado_bd ? 'Activo' : 'Inactivo'),
+                csvCell(r.token_detalle || (r.token_vigente ? 'Vigente' : 'Sin caché')),
+                csvCell(r.updated_at || '-'),
+            ].join(','));
+
+            const csv = '\uFEFF' + [headers.map((h) => csvCell(h)).join(','), ...filas].join('\r\n');
+            descargarArchivo(csv, `gps_cuentas_globales_${ts}.csv`, 'text/csv;charset=utf-8;');
+            return;
+        }
+
+        if (tabEquiposActivo) {
+            if (!ultimosEquipos.length) {
+                notificarSinDatos('No hay equipos personalizados cargados con los filtros actuales.');
+                return;
+            }
+            const headers = [
+                'Compañía GPS',
+                'Equipo',
+                'Tipo',
+                'Placas',
+                'IMEI',
+                'Empresa',
+                'Usuario',
+                'Cuenta / AppID',
+                'Caché Token',
+                'Actualizado',
+            ];
+            const filas = ultimosEquipos.map((r) => [
+                csvCell(r.gps_nombre),
+                csvCell(r.id_equipo),
+                csvCell(r.tipo),
+                csvCell(r.placas),
+                csvCell(r.imei, true),
+                csvCell(r.empresa),
+                csvCell(r.usuario),
+                csvCell(r.cuenta_publica),
+                csvCell(r.token_detalle || (r.token_vigente ? 'Vigente' : 'Sin caché')),
+                csvCell(r.updated_at || '-'),
+            ].join(','));
+
+            const csv = '\uFEFF' + [headers.map((h) => csvCell(h)).join(','), ...filas].join('\r\n');
+            descargarArchivo(csv, `gps_equipos_personalizados_${ts}.csv`, 'text/csv;charset=utf-8;');
+            return;
+        }
+
+        if (tabLogsActivo) {
+            if (!ultimosLogs.length) {
+                notificarSinDatos('No hay líneas de log cargadas para exportar.');
+                return;
+            }
+            const texto = ultimosLogs.map((l) => l.texto || '').join('\r\n');
+            descargarArchivo('\uFEFF' + texto, `gps_logs_en_vivo_${ts}.txt`, 'text/plain;charset=utf-8;');
         }
     }
 
@@ -272,6 +396,7 @@
             modalInstancia = bootstrap.Modal.getOrCreateInstance(modalEl);
         }
 
+        document.getElementById('btnExportarTabActivo')?.addEventListener('click', exportarTabActivo);
         document.getElementById('btnAplicarFiltros')?.addEventListener('click', cargarDatos);
         document.getElementById('btnRefrescarTodo')?.addEventListener('click', () => {
             cargarDatos();
