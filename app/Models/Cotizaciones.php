@@ -243,6 +243,12 @@ public function costosViajes()
     {
         parent::boot();
 
+        static::updated(function (Cotizaciones $cotizacion) {
+            if ($cotizacion->wasChanged(\App\Services\PlaneacionService::CAMPOS_COTIZACION_WHATSAPP)) {
+                app(\App\Services\PlaneacionService::class)->sincronizarMensajeWhatsAppPorCotizacion($cotizacion);
+            }
+        });
+
         static::creating(function ($cotizacion) {
             if (empty($cotizacion->id_empresa) && Auth::check()) {
                 $cotizacion->id_empresa = Auth::user()->id_empresa;

@@ -22,6 +22,26 @@ use Illuminate\Support\Facades\Log;
 
 class PlaneacionService
 {
+    public const CAMPOS_COTIZACION_WHATSAPP = [
+        'origen',
+        'direccion_entrega',
+        'direccion_mapa',
+        'latitud',
+        'longitud',
+        'cp_contacto_entrega',
+        'observaciones',
+        'cp_comentarios',
+        'fecha_entrega',
+        'cp_fecha_tentativa_entrega',
+        'cp_hora_tentativa_entrega',
+        'referencia_full',
+    ];
+
+    public const CAMPOS_ASIGNACION_WHATSAPP = [
+        'id_operador',
+        'id_camion',
+    ];
+
     protected BancosService $bancosService;
     protected GastosService $gastosService;
     protected OperadorGastosContabilidadService $operadorGastosContabilidadService;
@@ -642,8 +662,12 @@ class PlaneacionService
     /**
      * Construye el texto estandarizado para compartir la salida del viaje por WhatsApp.
      */
-    public function construirMensajeWhatsApp(Cotizaciones $cotizacion, Asignaciones $asignaciones, $passwordTemporal = null): string
-    {
+    public function construirMensajeWhatsApp(
+        Cotizaciones $cotizacion,
+        Asignaciones $asignaciones,
+        $passwordTemporal = null,
+        ?string $horaSalidaPersonalizada = null
+    ): string {
         $hora = Carbon::now()->hour;
         if ($hora >= 6 && $hora < 12) {
             $saludo = "Buenos días";
@@ -674,7 +698,7 @@ class PlaneacionService
         $unidadEco = $camion ? $camion->id_equipo : '';
 
         $origen = $cotizacion->origen;
-        $direccion = $cotizacion->direccion_mapa ?: $cotizacion->direccion_entrega;
+        $direccion = trim((string) ($cotizacion->direccion_entrega ?: $cotizacion->direccion_mapa));
         $mapLink = $cotizacion->latitud && $cotizacion->longitud
             ? "https://maps.google.com/?q={$cotizacion->latitud},{$cotizacion->longitud}"
             : "";
@@ -683,6 +707,7 @@ class PlaneacionService
         $fechaEntregaRaw = $cotizacion->fecha_entrega ?: $cotizacion->cp_fecha_tentativa_entrega;
         $fechaEntrega = $fechaEntregaRaw ? Carbon::parse($fechaEntregaRaw)->format('d/m/Y') : "";
         $horaLlegada = $cotizacion->cp_hora_tentativa_entrega ?? "";
+        $horaSalidaStr = trim((string) ($horaSalidaPersonalizada ?? ''));
 
         $waText = "{$saludo}" . ($nombreOp ? " " . trim($nombreOp) : "") . ",\n\n";
         $waText .= "Comparto los datos de salida del día de hoy:\n\n";
@@ -693,10 +718,92 @@ class PlaneacionService
         $waText .= "Contacto: " . ($contacto ?: "") . "\n";
         $waText .= "Fecha de entrega:\n" . ($fechaEntrega ?: "") . "\n";
         $waText .= "Hora de llegada a bodega:\n" . ($horaLlegada ?: "") . "\n";
-        $waText .= "Hora de salida: \n";
+        $waText .= "Hora de salida: " . $horaSalidaStr . "\n";
         $waText .= "Comentarios:\n" . ($comentarios ?: "") . "\n\n";
 
         return $waText;
+    }
+
+    /**
+     * Regenera el texto guardado en asignaciones.mensaje_compartido cuando cambian
+     * datos de la cotización (dirección, mapa, origen, fecha, contacto, etc.) o del contenedor.
+     */
+    public function sincronizarMensajeWhatsAppPorCotizacion(Cotizaciones $cotizacion): void
+    {
+        try {
+            $cotizacionIds = [(int) $cotizacion->id];
+            $referenciaFull = trim((string) ($cotizacion->referencia_full ?? ''));
+            if ($referenciaFull !== '') {
+                $idsFull = Cotizaciones::where('referencia_full', $referenciaFull)
+                    ->pluck('id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
+                $cotizacionIds = array_values(array_unique(array_merge($cotizacionIds, $idsFull)));
+            }
+
+            $docIds = DocumCotizacion::whereIn('id_cotizacion', $cotizacionIds)
+                ->pluck('id')
+                ->all();
+
+            if (empty($docIds)) {
+                return;
+            }
+
+            $asignaciones = Asignaciones::whereIn('id_contenedor', $docIds)
+                ->whereNotNull('mensaje_compartido')
+                ->where('mensaje_compartido', '!=', '')
+                ->get();
+
+            foreach ($asignaciones as $asignacion) {
+                $this->sincronizarMensajeWhatsAppAsignacion($asignacion);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Error sincronizando mensaje_compartido WhatsApp por cotización', [
+                'cotizacion_id' => $cotizacion->id ?? null,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Regenera asignaciones.mensaje_compartido manteniendo la Hora de salida personalizada si existía.
+     */
+    public function sincronizarMensajeWhatsAppAsignacion(Asignaciones $asignacion): void
+    {
+        if (empty($asignacion->mensaje_compartido)) {
+            return;
+        }
+
+        try {
+            $doc = DocumCotizacion::find($asignacion->id_contenedor);
+            $cotizacion = $doc ? Cotizaciones::find($doc->id_cotizacion) : null;
+            if (!$cotizacion) {
+                return;
+            }
+
+            $asignacion->unsetRelation('Operador');
+            $asignacion->unsetRelation('Camion');
+            $cotizacion->unsetRelation('DocCotizacion');
+
+            $horaSalida = null;
+            if (preg_match('/^Hora de salida:[ \t]*(.+)$/mi', (string) $asignacion->mensaje_compartido, $m)) {
+                $valor = trim((string) ($m[1] ?? ''));
+                if ($valor !== '') {
+                    $horaSalida = $valor;
+                }
+            }
+
+            $nuevoMensaje = $this->construirMensajeWhatsApp($cotizacion, $asignacion, null, $horaSalida);
+            if ($nuevoMensaje !== $asignacion->mensaje_compartido) {
+                $asignacion->mensaje_compartido = $nuevoMensaje;
+                $asignacion->saveQuietly();
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Error sincronizando mensaje_compartido WhatsApp en asignación', [
+                'asignacion_id' => $asignacion->id ?? null,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**

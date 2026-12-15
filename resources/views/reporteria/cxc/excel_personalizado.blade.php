@@ -209,7 +209,7 @@
 
                 $camion = optional($asignacion)->Camion;
                 $transportista = optional(optional($asignacion)->Proveedor)->nombre
-                    ?? ($camion ? ($camion->id_equipo . ' - ' . $camion->marca) : null)
+                    ?? ($camion ? ($camion->id_equipo ?: $camion->placas) : null)
                     ?? optional($c->Proveedor)->nombre
                     ?? 'S/T';
 

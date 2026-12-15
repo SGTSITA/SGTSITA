@@ -85,9 +85,7 @@
                     $unidadTexto = '-';
                     if ($camion) {
                         $codigo = $camion->id_equipo ?: ($camion->placas ?: 'UNIDAD #' . $camion->id);
-                        $marca = $camion->marca ?: 'TRACTO';
-                        $placas = $camion->placas ?: 'S/P';
-                        $unidadTexto = trim("{$codigo} - {$marca} [{$placas}]");
+                        $unidadTexto = trim((string) $codigo);
                     }
                     return $numEdo . ' ||| ' . $unidadTexto;
                 }
@@ -182,9 +180,7 @@
                                 $unidadTexto = '-';
                                 if ($camion) {
                                     $codigo = $camion->id_equipo ?: ($camion->placas ?: 'UNIDAD #' . $camion->id);
-                                    $marca = $camion->marca ?: 'TRACTO';
-                                    $placas = $camion->placas ?: 'S/P';
-                                    $unidadTexto = trim("{$codigo} - {$marca} [{$placas}]");
+                                    $unidadTexto = trim((string) $codigo);
                                 }
 
                                 if ($esEmpresaGlobal) {

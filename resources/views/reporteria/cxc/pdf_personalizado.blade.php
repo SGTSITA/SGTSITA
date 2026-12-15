@@ -274,8 +274,8 @@
                     $numCont = optional($c->DocCotizacion)->num_contenedor ?? $c->num_contenedor ?? 'S/N';
                     $importadora = optional($c->Subcliente)->nombre ?? optional($c->Cliente)->nombre ?? '-';
                     $transp = optional($asignacion->Proveedor)->nombre 
-                        ?? optional($asignacion->Camion)->texto_select 
-                        ?? optional($asignacion->Camion)->marca 
+                        ?? optional($asignacion->Camion)->id_equipo 
+                        ?? optional($asignacion->Camion)->placas 
                         ?? optional($c->Proveedor)->nombre 
                         ?? 'PROPIO';
 
