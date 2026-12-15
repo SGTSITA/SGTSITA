@@ -2,74 +2,109 @@
 
 namespace App\Http\Controllers;
 
+use App\Exports\OperadorPrestamosExport;
+use App\Http\Requests\AbonarPrestamoRequest;
+use App\Http\Requests\StorePrestamoRequest;
+use App\Services\PrestamoService;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use App\Models\Operador;
-use App\Models\Prestamo;
-use App\Models\Bancos;
-use App\Models\BancoDinero;
-use DB;
-
-use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Facades\Log;
+use Illuminate\View\View;
+use Maatwebsite\Excel\Facades\Excel;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class PrestamosController extends Controller
 {
-    public function index(){
-        $operadores = Operador::where('id_empresa',auth()->user()->id_empresa)->get();
-        $bancos = Bancos::where('id_empresa',auth()->user()->id_empresa)->get();
-        return view('operadores.prestamos.registrar_prestamos',compact('operadores','bancos'));
+    protected PrestamoService $prestamoService;
+
+    public function __construct(PrestamoService $prestamoService)
+    {
+        $this->prestamoService = $prestamoService;
     }
 
-    public function store(Request $request)
+    public function index(): View
     {
-        $rules = [
-            'id_operador' => 'required|exists:operadores,id',
-            'id_banco' => 'required|exists:bancos,id',
-            'cantidad' => 'required|numeric|min:0.01',
-        ];
+        $data = $this->prestamoService->getIndexData();
 
-        $validator = Validator::make($request->all(), $rules);
+        return view('operadores.prestamos.registrar_prestamos', [
+            'operadores' => $data['operadores'],
+            'bancos' => $data['bancos']
+        ]);
+    }
 
-        if ($validator->fails()) {
-            return response()->json([
-                'success' => false,
-                'TMensaje' => "warning",
-                "Mensaje" => 'Faltan datos',
-                'errors' => $validator->errors()
-            ], 422);
-        }
+    public function store(StorePrestamoRequest $request): JsonResponse
+    {
+        $result = $this->prestamoService->storePrestamo($request->validated());
 
-        $data = $request->only(['id_operador', 'id_banco', 'cantidad']);
-        $data['pagos'] = 0;
-        $data['saldo_actual'] = $data['cantidad'];
+        return response()->json($result, $result['status'] ?? 200);
+    }
 
-        $bancoAfectado = Bancos::where('id' ,'=',$request->get('id_banco'));
-        $saldoActualBanco = $bancoAfectado->first()->saldo || 0;
-        $montoPrestamo = $request->get('cantidad');
-
-        if($saldoActualBanco < $montoPrestamo){
-            return response()->json(["Titulo" => "Prestamo no aplicado","Mensaje" => "No se puede aplicar el prestamo desde la cuenta seleccionada ya que el saldo es insuficiente", "TMensaje" => "warning"]);
-        }
-
-        $prestamo = Prestamo::create($data);
-
-        Bancos::where('id' ,'=',$request->get('id_banco'))->update(["saldo" => DB::raw("saldo - ". $montoPrestamo)]);
-
-        $bancoDinero[] = [
-            "monto1" => $montoPrestamo,
-            "metodo_pago1" => 'Transferencia',
-            "descripcion" => "Prestamo Operador",
-            "id_banco1" => $request->get('id_banco'),
-            "contenedores" => '[]',
-            "tipo" => 'Salida',
-            "fecha_pago" =>  date('Y-m-d'),
-        ];
-
-        BancoDinero::insert($bancoDinero);
+    public function getListaPrestamos(): JsonResponse
+    {
+        $prestamos = $this->prestamoService->getListaPrestamosAgrupados(auth()->user());
 
         return response()->json([
-            'success' => true,
-            'message' => 'Préstamo guardado correctamente',
-            'data' => $prestamo
-        ], 201);
+            'prestamos' => $prestamos
+        ]);
+    }
+
+    public function getPrestamosPagos($prestamo): JsonResponse
+    {
+        $data = $this->prestamoService->getPrestamosPagosDetalle((int) $prestamo);
+
+        return response()->json($data);
+    }
+
+    public function showOperador($id): View
+    {
+        $data = $this->prestamoService->getOperadorPrestamosDetalle((int) $id, auth()->user());
+
+        return view('operadores.prestamos.show', $data);
+    }
+
+    public function abonar(AbonarPrestamoRequest $request, $id): JsonResponse
+    {
+        try {
+            $result = $this->prestamoService->abonarPrestamo((int) $id, $request->validated());
+
+            return response()->json($result, $result['status'] ?? 200);
+        } catch (\Throwable $e) {
+            Log::error('Error al registrar abono: ' . $e->getMessage());
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Error al registrar el abono',
+                'errorAdmin' => $e->getMessage()
+            ], 500);
+        }
+    }
+
+    public function reportePrestamosPdf($id)
+    {
+        $data = $this->prestamoService->getDatosReporteOperador((int) $id, auth()->user());
+
+        $pdf = Pdf::loadView('reporteria.operadores.prestamos', $data)
+            ->setPaper('letter', 'portrait');
+
+        return $pdf->stream('reporte-prestamos-' . $data['operador']->id . '.pdf');
+    }
+
+    public function reportePrestamosexcel($id): BinaryFileResponse
+    {
+        $data = $this->prestamoService->getDatosReporteOperador((int) $id, auth()->user());
+
+        return Excel::download(
+            new OperadorPrestamosExport(
+                $data['operador'],
+                $data['prestamos'],
+                $data['totalPrestamos'],
+                $data['totalAdelantos'],
+                $data['totalDeuda'],
+                $data['totalAbonos'],
+                $data['saldoFinal']
+            ),
+            'reporte-prestamos-' . $data['operador']->id . '.xlsx'
+        );
     }
 }

@@ -2,719 +2,589 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\AsignarPlaneacionRequest;
 use App\Models\Asignaciones;
 use App\Models\Bancos;
+use App\Models\Client;
+use App\Models\Coordenadas;
 use App\Models\Cotizaciones;
+use App\Models\DineroContenedor;
+use App\Models\DocumCotizacion;
 use App\Models\Equipo;
 use App\Models\Operador;
-use App\Models\Planeacion;
 use App\Models\Proveedor;
-use App\Models\Client;
-use App\Models\Subclientes;
-use App\Models\Coordenadas;
-use App\Models\GastosOperadores;
-use App\Models\BancoDineroOpe;
-use App\Models\DocumCotizacion;
-use App\Models\DineroContenedor;
-use App\Traits\CommonTrait as common;
-use Illuminate\Http\Request;
-use DB;
-use Log;
-use Session;
-use Illuminate\Support\Facades\Validator;
+use App\Services\BancosService;
+use App\Services\PlaneacionService;
 use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class PlaneacionController extends Controller
 {
-    public function index(){
+    protected PlaneacionService $planeacionService;
+    protected BancosService $bancosService;
+
+    public function __construct(PlaneacionService $planeacionService, BancosService $bancosService)
+    {
+        $this->planeacionService = $planeacionService;
+        $this->bancosService = $bancosService;
+    }
+
+    public function index()
+    {
         return view('planeacion.index');
     }
 
-    public function programarViaje(){
-        $proveedores = Proveedor::where('id_empresa' ,'=',auth()->user()->id_empresa)
-        ->where(function ($query) {
-            $query->where('tipo', '=', 'servicio de burreo')
-                  ->orwhere('tipo', '>=', 'servicio de viaje');
-        })
-        ->get();
+    public function programarViaje()
+    {
+        $fecha = Carbon::now()->format('Y-m-d');
+        $idEmpresa = Auth::user()->id_empresa;
 
-        $equipos = Equipo::where('id_empresa' ,'=',auth()->user()->id_empresa)->get();
-        $operadores = Operador::where('id_empresa' ,'=',auth()->user()->id_empresa)->get();
-        $bancos = Bancos::where('id_empresa' ,'=',auth()->user()->id_empresa)->where('saldo', '>', '0')->get();
-
-        return view('planeacion.planeacion-step',compact('equipos', 'operadores',  'proveedores','bancos'));
-    }
-
-    public function anularPlaneacion(Request $request){
-        try{
-
-            DB::beginTransaction();
-            $cotizaciones = Cotizaciones::find($request->idCotizacion); 
-            $asignaciones = Asignaciones::where('id_contenedor','=',$request->idCotizacion)->first();
-
-            if(!is_null($asignaciones->id_operador)){
-                Bancos::where('id' ,'=',$asignaciones->id_banco1_dinero_viaje)->update(["saldo" => DB::raw("saldo + ". $asignaciones->dinero_viaje)]);
-   
-                $banco = new BancoDineroOpe;
-                $banco->id_operador = $asignaciones->id_operador;
-                
-                $banco->monto1 = $asignaciones->dinero_viaje;
-                $banco->metodo_pago1 = 'Devolución';
-                $banco->descripcion_gasto = "Dinero para Viaje (Devolución)";
-                $banco->id_banco1 = $asignaciones->id_banco1_dinero_viaje;
-    
-                $contenedoresAbonos[] = [
-                    'num_contenedor' => $request->numContenedor,
-                    'abono' => $asignaciones->dinero_viaje
-                ];
-                $contenedoresAbonosJson = json_encode($contenedoresAbonos);
-    
-                $banco->contenedores = $contenedoresAbonosJson;
-            
-                $banco->tipo = 'Entrada';
-                $banco->fecha_pago = date('Y-m-d');
-                $banco->save();
-            }
-
-            if(!is_null($cotizaciones->referencia_full)){
-                $contenedor2 = Cotizaciones::where('referencia_full',$cotizaciones->referencia_full)->update(["estatus_planeacion" => 0]);
-            }
-
-            $cotizaciones->estatus = 'Aprobada';
-            $cotizaciones->estatus_planeacion = 0;
-            $cotizaciones->update();
-
-            Coordenadas::where('id_asignacion',$asignaciones->id)->delete();
-            $asignaciones->delete();
-
-            DB::commit();
-
-            return response()->json(["Titulo" => "Programa cancelado","Mensaje" => "Se canceló el programa del viaje correctamente", "TMensaje" => "success"]);            
-        }catch(\Throwable $t){
-            DB::rollback();
-            return response()->json(["Titulo" => "Error","Mensaje" => "Error 500: ".$t->getMessage(), "TMensaje" => "error"]);            
-
-        }
-        
-        
-    }
-
-    public function finalizarViaje(Request $request){
-        $cotizaciones = Cotizaciones::find($request->idCotizacion); 
-        $cotizaciones->estatus = 'Finalizado';
-        $cotizaciones->update();
-        return response()->json(["Titulo" => "Viaje finalizado","Mensaje" => "Has finalizado correctamente el viaje", "TMensaje" => "success"]);
-    }
-
-    public function infoViaje(Request $request){
-        $asignaciones = Asignaciones::where('id_contenedor','=',$request->id)->first();
-        $cotizacion = Cotizaciones::where('id','=',$request->id)->first();
-
-        $documentos = Cotizaciones::query()
-        ->where('cotizaciones.id', $request->id)
-        ->leftJoin('docum_cotizacion', 'cotizaciones.id', '=', 'docum_cotizacion.id_cotizacion')
-        ->leftJoin('asignaciones', 'docum_cotizacion.id', '=', 'asignaciones.id_contenedor')
-        ->leftJoin('clients', 'cotizaciones.id_cliente', '=', 'clients.id')
-        ->select(
-            'cotizaciones.id',
-            'clients.nombre as cliente',
-            'docum_cotizacion.num_contenedor',
-            'docum_cotizacion.doc_ccp',
-            'docum_cotizacion.cima',
-            'docum_cotizacion.boleta_liberacion',
-            'docum_cotizacion.doda',
-            'cotizaciones.referencia_full',
-            'cotizaciones.carta_porte',
-            'cotizaciones.carta_porte_xml',
-            'cotizaciones.img_boleta AS boleta_vacio',
-            'docum_cotizacion.doc_eir',
-            'asignaciones.id_proveedor',
-            'asignaciones.fecha_inicio',
-            'asignaciones.fecha_fin'
-        )
-        ->get();
-
-        $misDocumentos = 
-        $documentos->map(function($cot){
-            $numContenedor = $cot->num_contenedor;
-            $docCCP = $cot->doc_ccp;
-            $doda = $cot->doda;
-            $boletaLiberacion = $cot->boleta_liberacion;
-            $cartaPorte = $cot->carta_porte;
-            $cartaPorteXml = $cot->carta_porte_xml;
-            $boletaVacio = $cot->boleta_vacio;
-            $docEir = $cot->doc_eir;
-            $tipo = "--";
-    
-            if(!is_null($cot->referencia_full)){
-                    $secundaria = Cotizaciones::where('referencia_full', $cot->referencia_full)
-                    ->where('jerarquia', 'Secundario')
-                    ->with('DocCotizacion.Asignaciones')
-                    ->first();
-    
-                    $docCCP = ($docCCP && $secundaria->DocCotizacion->doc_ccp) ? true : false;
-                    $doda = ($doda && $secundaria->DocCotizacion->doda) ? true : false;
-                    $docEir = (!is_null($docEir) && !is_null($secundaria->DocCotizacion->doc_eir)) ? true : false;
-    
-                    $boletaLiberacion = ($boletaLiberacion && $secundaria->DocCotizacion->boleta_liberacion) ? true : false;
-                    $cartaPorte = ($cartaPorte && $secundaria->carta_porte) ? true : false;
-                    $cartaPorteXml = ($cartaPorteXml && $secundaria->carta_porte_xml) ? true : false;
-
-                    $boletaVacio = ($boletaVacio && $secundaria->img_boleta) ? true : false;
-    
-    
-                    if ($secundaria && $secundaria->DocCotizacion) {
-                        $numContenedor .= ' / ' . $secundaria->DocCotizacion->num_contenedor;
-                    }
-                    $tipo = "Full";
-            }
-    
-            return [
-                "id"=> $cot->id,
-                "cliente"=> $cot->cliente,
-                "num_contenedor"=>$numContenedor,
-                "doc_ccp"=> $docCCP,
-                "boleta_liberacion"=> $boletaLiberacion,
-                "doda"=> $doda,
-                "cima"=> $cot->cima,
-                "carta_porte"=> $cartaPorte,
-                "carta_porte_xml"=> $cartaPorteXml,
-                "boleta_vacio"=> $boletaVacio,
-                "doc_eir"=> $docEir,
-                "id_proveedor"=> $cot->id_proveedor,
-                "fecha_inicio"=> $cot->fecha_inicio,
-                "fecha_fin"=> $cot->fecha_fin,
-                "tipo" => $tipo
-            ];
-        });
-
-        if($asignaciones->Proveedor == NULL){
-            return [
-                        "nombre"=>$asignaciones->Operador->nombre ?? '', 
-                        "tipo" => "Viaje Propio", 
-                        "cotizacion" => $cotizacion, 
-                        "cliente" => $cotizacion->Cliente, 
-                        "subcliente" => $cotizacion->Subcliente, 
-                        "documentos" => $documentos->first(),
-                        "documents" => $misDocumentos->first()
-                    ];
-        }
-
-        return [
-                    "nombre"=>$asignaciones->Proveedor->nombre, 
-                    "tipo" => "Viaje subcontratado", 
-                    "cotizacion" => $cotizacion, 
-                    "cliente" => $cotizacion->Cliente, 
-                    "subcliente" => $cotizacion->Subcliente, 
-                    "documentos" => $documentos->first(),
-                    "documents" => $misDocumentos->first()
-                ];
-        
-    }
-
-    public function initBoard(Request $request){
-        $planeaciones = Asignaciones::join('docum_cotizacion', 'asignaciones.id_contenedor', '=', 'docum_cotizacion.id')
-                        ->join('cotizaciones', 'docum_cotizacion.id_cotizacion', '=', 'cotizaciones.id')
-                        ->where('asignaciones.fecha_inicio', '>=', $request->fromDate)
-                        ->where('asignaciones.id_empresa' ,'=',auth()->user()->id_empresa)
-                        ->where('cotizaciones.estatus', 'Aprobada')
-                        ->where('estatus_planeacion','=', 1)
-                        ->select('asignaciones.*', 'docum_cotizacion.num_contenedor','cotizaciones.id_cliente','cotizaciones.referencia_full','cotizaciones.tipo_viaje')
-                        ->orderBy('fecha_inicio')
-                        ->get();
-
-        $extractor = $planeaciones->map(function($p){
-            $itemNumContenedor = $p->num_contenedor;
-            if(!is_null($p->referencia_full)){
-                $cotizacionFull = Cotizaciones::where('referencia_full',$p->referencia_full)->where('jerarquia','Secundario')->first();
-                $contenedorSecundario = DocumCotizacion::where("id_cotizacion",$cotizacionFull->id)->first();
-                $itemNumContenedor .= " / ".$contenedorSecundario->num_contenedor;
-            }
-            return [
-                    "fecha_inicio" => $p->fecha_inicio,
-                    "fecha_fin" => $p->fecha_fin,
-                    "id_contenedor" => $p->id_contenedor,
-                    "id_cliente" => $p->id_cliente,
-                    "num_contenedor" => $itemNumContenedor
-                   ];
-        });
-
-        $clientes = $planeaciones->unique('id_cliente')->pluck('id_cliente');
-        $clientesData = Client::whereIn('id' ,$clientes)->selectRaw('id, nombre as name, '."'true'".' as expanded')->get();
-
-        $board = [];
-        $board[] = ["name" => "Clientes", "id" => "S", "expanded" => true, "children" => $clientesData];
-      
-        $fecha = Carbon::now()->subdays(10)->format('Y-m-d');
-        return response()->json(["boardCentros"=> $board,"extractor"=>$extractor,"scrollDate"=> $fecha]);  
-    }
-
-    public function asignacion(Request $request){
-
-        $numContenedores = json_decode($request->get('num_contenedor'));
-        $numContenedor = $numContenedores[0];
-       // $numContenedor = ($request->cmbTipoUnidad == "Full") ? substr($numContenedor,0,12) : $numContenedor;
-        
-        $fechaInicio = common::TransformaFecha($request->txtFechaInicio);
-        $fechaFinal = common::TransformaFecha($request->txtFechaFinal);
-        
-        $contenedor = DocumCotizacion::where('num_contenedor',$numContenedor)->first();
-        $cotizacion = Cotizaciones::where('id', '=',  $contenedor->id_cotizacion)->first();
-        
-        try{
-
-            DB::beginTransaction();
-            $asignaciones = new Asignaciones;
-           
-            $asignaciones->id_contenedor = $contenedor->id_cotizacion;
-            $asignaciones->fecha_inicio = $fechaInicio;
-            $asignaciones->fecha_fin = $fechaFinal . ' 23:00:00';
-            $asignaciones->fehca_inicio_guard = $fechaInicio;
-            $asignaciones->fehca_fin_guard = $fechaFinal . ' 23:00:00';
-
-            $asignaciones->save();
-
-            if($request->tipoViaje == "propio"){
-                $asignaciones->id_chasis = $request->get('cmbChasis');
-                $asignaciones->id_chasis2 = $request->get('cmbChasis2');
-                $asignaciones->id_dolys = $request->get('cmbDoly');
-                $asignaciones->id_camion = $request->get('cmbCamion');
-                $asignaciones->id_operador = $request->get('cmbOperador');
-                $asignaciones->sueldo_viaje = $request->get('txtSueldoOperador');
-                $asignaciones->estatus_pagado = 'Pendiente Pago';
-                $asignaciones->dinero_viaje = $request->get('txtDineroViaje');
-
-                $asignaciones->id_banco1_dinero_viaje = $request->get('cmbBanco');
-                $asignaciones->cantidad_banco1_dinero_viaje = $request->get('txtDineroViaje');
-
-                
-                $resta = $request->get('txtSueldoOperador') - $request->get('txtDineroViaje');
-                $asignaciones->pago_operador = $resta;
-                $asignaciones->restante_pago_operador = $resta;
-               
-
-                if(is_null($request->get('cmbProveedor'))){
-                
-                    $contenedoresAbonos = [];
-                    $contenedorAbono = [
-                        'num_contenedor' => $contenedor->num_contenedor,
-                        'abono' => $request->get('txtDineroViaje')
-                    ];
-    
-                    array_push($contenedoresAbonos, $contenedorAbono);
-
-                    Bancos::where('id' ,'=',$request->get('cmbBanco'))->update(["saldo" => DB::raw("saldo - ". $request->get('txtDineroViaje'))]);
-                    BancoDineroOpe::insert([[
-                                            'id_operador' => $request->get('cmbOperador'), 
-                                            'id_banco1' => $request->get('cmbBanco'),
-                                            'monto1' => $request->get('txtDineroViaje'),
-                                            'fecha_pago' => date('Y-m-d'),
-                                            'tipo' => 'Salida',
-                                            'id_empresa' => auth()->user()->id_empresa,
-                                            'contenedores' => json_encode($contenedoresAbonos),
-                                            'descripcion_gasto' => 'Dinero para viaje'
-                                        ]]);
-
-                    $dineroViaje = new DineroContenedor;
-                    $dineroViaje->id_contenedor = $asignaciones->id_contenedor;
-                    $dineroViaje->id_banco = $request->get('cmbBanco');
-                    $dineroViaje->motivo = 'Dinero para viaje';
-                    $dineroViaje->monto = $request->get('txtDineroViaje');
-                    $dineroViaje->fecha_entrega_monto = date('Y-m-d');
-                    $dineroViaje->save();
-                
-                }
-
-            }else{
-                $asignaciones->id_proveedor = $request->get('cmbProveedor');
-                $asignaciones->precio = $request->get('precio_proveedor');
-                $asignaciones->burreo = $request->get('burreo_proveedor');
-                $asignaciones->maniobra = $request->get('maniobra_proveedor');
-                $asignaciones->estadia = $request->get('estadia_proveedor');
-                $asignaciones->otro = $request->get('otro_proveedor');
-                $asignaciones->iva = $request->get('iva_proveedor');
-                $asignaciones->retencion = $request->get('retencion_proveedor');
-                $asignaciones->total_proveedor = $request->get('total_proveedor');
-                $asignaciones->sobrepeso_proveedor = $request->get('sobrepeso_proveedor');
-                $asignaciones->base1_proveedor = $request->get('base_factura');
-                $asignaciones->base2_proveedor = $request->get('base_taref');
-                $asignaciones->total_tonelada = round(floatVal($request->get('sobrepeso_proveedor')) * floatVal($request->get('cantidad_sobrepeso_proveedor')),4);
-                $cotizacion->prove_restante = $asignaciones->total_proveedor;
-            }
-            
-           /* 
-
-            
-            $asignaciones->id_banco2_dinero_viaje = $request->get('id_banco2_dinero_viaje');
-            $asignaciones->cantidad_banco2_dinero_viaje = $request->get('cantidad_banco2_dinero_viaje');
-            
-
-            */
-            
-           
-            $asignaciones->update();
-
-            $cotizacion->estatus_planeacion = 1;
-            $cotizacion->tipo_viaje = $request->get('cmbTipoUnidad');
-            $cotizacion->update();
-
-            
-
-            $cotizacion_data = [
-                "tipo_viaje" => $cotizacion->tipo_viaje,
-            ];
-
-            if(sizeof($numContenedores) == 2){
-                $fullUUID = Common::generarUuidV4();
-                foreach($numContenedores as $i => $cont){
-                    $contenedor = DocumCotizacion::where('num_contenedor',$cont)->first();
-                    $cotizacion = Cotizaciones::where('id', '=',  $contenedor->id_cotizacion)->first();
-                    $cotizacion->referencia_full = $fullUUID;
-                    $cotizacion->jerarquia = ($i == 0) ? 'Principal' : 'Secundario';
-                  //  \Log::debug("index: $i contenedor: $cont jerarquia: $cotizacion->jerarquia");
-                    $cotizacion->estatus_planeacion = 1;
-                    $cotizacion->tipo_viaje = 'Full';
-                    $cotizacion->update();
-
-                }
-            }
-
-            DB::commit();
-    
-            return response()->json([
-                "TMensaje"=>"success",
-                "Titulo" => "Planeado correctamente", 
-                "Mensaje" => "Se ha programado correctamente el viaje del contenedor",
-                'success' => true, 
-                'cotizacion_data' => $cotizacion_data
-            ]);
-
-            }catch(\Trowable $t){
-                DB::rollback();
-                \Log::channel('daily')->info('No se guardó planeacion: '.$t->getMessage());
-                return response()->json(["TMensaje"=>"warning","Titulo" => "No se pudo planear", "Mensaje" => "Ocurrio un error mientras procesabamos su solicitud",'success' => true, 'cotizacion_data' => $cotizacion_data]);
-
-            }
-
-       
-    }
-
-    public function reprogramarViajes(Request $request){
-        try{
-            DB::beginTransaction();
-            $viajes = json_decode($request->ajustes);
-            foreach($viajes as $v){
-                $asignaciones = Asignaciones::where('id_contenedor',$v->id)->first();
-                //$asignaciones->id_contenedor = $contenedor->id_cotizacion;
-                $fechaInicio = str_replace('T',' ',$v->start);
-                $fechaFinal = str_replace('T',' ',$v->end);
-                $asignaciones->fecha_inicio = $fechaInicio;
-                $asignaciones->fecha_fin = $fechaFinal ;
-                $asignaciones->fehca_inicio_guard = $fechaInicio;
-                $asignaciones->fehca_fin_guard = $fechaFinal ;
-                $asignaciones->save();
-            }
-            
-            DB::commit();
-
-            return response()->json(["TMensaje"=>"success","Titulo" => "Reprogramación exitosa", "Mensaje" => "Se ha realizado la reprogramación de fechas exitosamente",'success' => true]);
-
-        }catch(\Throwable $t){
-            DB::rollback();
-            \Log::channel('daily')->info('No se guardó Reprogramacion viajes: '.$t->getMessage());
-            return response()->json(["TMensaje"=>"warning","Titulo" => "No se pudo reprogramar", "Mensaje" => "Ocurrio un error mientras procesabamos su solicitud",'success' => true]);
-        }
-    }
-
-    public function equipos(Request $request){
-        $fechaInicio = $request->fecha_inicio;
-        $fechaFin = $request->fecha_fin;
-
-        if($fechaInicio  &&  $fechaFin){
-            $camionesAsignados = Asignaciones::where('id_empresa' ,'=',auth()->user()->id_empresa)
-            ->whereNotNull('id_camion')
-            ->where(function ($query) use ($fechaInicio, $fechaFin) {
-                $query->where('fecha_inicio', '<=', $fechaFin)
-                      ->where('fecha_fin', '>=', $fechaInicio);
-            })
-            ->pluck('id_camion');
-
-            $camionesNoAsignados = Equipo::where('id_empresa' ,'=',auth()->user()->id_empresa)
-            ->where('tipo', 'LIKE', '%Camiones%')
-            ->whereNotIn('id', $camionesAsignados)
-            ->orWhereNotIn('id', function ($query) {
-                $query->select('id_camion')->from('asignaciones')->whereNull('id_camion');
-            })
+        $proveedores = Proveedor::catalogoPrincipal()->where('id_empresa', '=', $idEmpresa)
+            ->whereIn('tipo', ['servicio de burreo', 'servicio de viaje'])
             ->get();
 
-            $chasisAsignados = Asignaciones::where('id_empresa' ,'=',auth()->user()->id_empresa)
-            ->whereNotNull('id_chasis')
-            ->where(function ($query) use ($fechaInicio, $fechaFin) {
-                $query->where('fecha_inicio', '<=', $fechaFin)
-                      ->where('fecha_fin', '>=', $fechaInicio);
-            })
-            ->pluck('id_chasis');
+        $equipos = Equipo::where('id_empresa', '=', $idEmpresa)->get();
+        $operadores = Operador::where('id_empresa', '=', $idEmpresa)->get();
+        $bancos = $this->bancosService->getCuentasOption($idEmpresa, $fecha, $fecha, true);
 
-            $chasisNoAsignados = Equipo::where('id_empresa' ,'=',auth()->user()->id_empresa)
-            ->where('tipo', 'LIKE', '%Chasis%')
-                ->whereNotIn('id', $chasisAsignados)
-                ->orWhereNotIn('id', function ($query) {
-                    $query->select('id_chasis')->from('asignaciones')->whereNull('id_chasis');
+        return view('planeacion.planeacion-step', compact('equipos', 'operadores', 'proveedores', 'bancos'));
+    }
+
+    public function resumenGastosCancelacion($idContenedor)
+    {
+        try {
+            $contenedor = DocumCotizacion::findOrFail($idContenedor);
+            $cotizacion = Cotizaciones::findOrFail($contenedor->id_cotizacion);
+            $asignacion = Asignaciones::where('id_contenedor', $contenedor->id)->first();
+
+            if (!$asignacion) {
+                return response()->json([
+                    'success' => true,
+                    'es_elemental' => true,
+                    'mensaje' => 'Sin asignación activa'
+                ]);
+            }
+
+            // 1. Dinero para viaje
+            $tieneDineroViaje = !is_null($asignacion->id_operador) && !is_null($asignacion->id_banco1_dinero_viaje) && floatval($asignacion->dinero_viaje) > 0;
+            $movimientoBanco = null;
+            if ($tieneDineroViaje) {
+                $movimientoBanco = $this->bancosService->findMovimiento($asignacion->id, \App\Models\Asignaciones::class, $asignacion->id_banco1_dinero_viaje);
+            }
+
+            $dineroViajeData = null;
+            if ($tieneDineroViaje && $movimientoBanco) {
+                $operador = \App\Models\Operador::find($asignacion->id_operador);
+                $banco = \App\Models\Bancos::find($asignacion->id_banco1_dinero_viaje);
+                $dineroViajeData = [
+                    'monto' => floatval($asignacion->dinero_viaje),
+                    'monto_formateado' => '$' . number_format($asignacion->dinero_viaje, 2),
+                    'operador_nombre' => $operador?->nombre ?? 'Operador asignado',
+                    'operador_id' => $asignacion->id_operador,
+                    'banco_nombre' => $banco?->nombre_banco ?? 'Banco',
+                    'banco_id' => $asignacion->id_banco1_dinero_viaje,
+                    'fecha' => $movimientoBanco->fecha_movimiento ? Carbon::parse($movimientoBanco->fecha_movimiento)->format('d/m/Y') : null,
+                ];
+            }
+
+            // 2. Gastos unificados (Diésel y otros)
+            $gastos = \App\Models\Gasto::with(['pagos.cuentaBancaria'])
+                ->where(function ($query) use ($asignacion) {
+                    $query->where(function ($q) use ($asignacion) {
+                        $q->where('origen_legacy_id', $asignacion->id)
+                          ->where('origen_legacy', 'like', 'asignacion_planeacion%');
+                    })->orWhereHas('vinculos', function ($q) use ($asignacion) {
+                        $q->where('vinculable_type', \App\Models\Asignaciones::class)
+                          ->where('vinculable_id', $asignacion->id);
+                    });
                 })
+                ->where('tipo_gasto', '!=', 'sueldo')
+                ->where('estatus', '!=', 'cancelado')
                 ->get();
 
-            $dolysAsignados = Asignaciones::where('id_empresa' ,'=',auth()->user()->id_empresa)
-            ->whereNotNull('id_camion')
-            ->where(function ($query) use ($fechaInicio, $fechaFin) {
-                $query->where('fecha_inicio', '<=', $fechaFin)
-                        ->where('fecha_fin', '>=', $fechaInicio);
-            })
-            ->pluck('id_camion');
+            $dieselData = null;
+            $otrosGastosData = [];
 
-            $dolysNoAsignados = Equipo::where('id_empresa' ,'=',auth()->user()->id_empresa)
-            ->where('tipo', 'LIKE', '%Dolys%')
-                ->whereNotIn('id', $dolysAsignados)
-                ->orWhereNotIn('id', function ($query) {
-                    $query->select('id_camion')->from('asignaciones')->whereNull('id_camion');
-                })
-                ->get();
+            foreach ($gastos as $g) {
+                $esDiesel = str_contains(strtolower($g->concepto), 'diesel') ||
+                            str_contains(strtolower($g->concepto), 'diésel') ||
+                            str_contains($g->concepto, 'GDI02') ||
+                            str_contains($g->origen_legacy ?? '', 'GDI02');
 
-            $operadorAsignados = Asignaciones::where('id_empresa' ,'=',auth()->user()->id_empresa)
-            ->whereNotNull('id_operador')
-            ->where(function ($query) use ($fechaInicio, $fechaFin) {
-                $query->where('fecha_inicio', '<=', $fechaFin)
-                        ->where('fecha_fin', '>=', $fechaInicio);
-            })
-            ->pluck('id_operador');
+                $primerPago = $g->pagos->first();
+                $bancoNombre = $primerPago?->cuentaBancaria?->nombre_banco ?? 'Banco';
+                $cuentaNum = $primerPago?->cuentaBancaria?->cuenta ? ' •••• ' . substr($primerPago->cuentaBancaria->cuenta, -4) : '';
+                $itemInfo = [
+                    'id' => $g->id,
+                    'concepto' => $g->concepto,
+                    'monto' => floatval($g->monto_total),
+                    'monto_formateado' => '$' . number_format($g->monto_total, 2),
+                    'banco' => $primerPago ? ($bancoNombre . $cuentaNum) : 'Sin banco',
+                    'banco_id' => $primerPago?->cuenta_bancaria_id,
+                    'fecha' => $primerPago?->fecha_pago ? Carbon::parse($primerPago->fecha_pago)->format('d/m/Y') : null,
+                    'pagado' => (bool) $primerPago,
+                ];
 
-            $operadorNoAsignados = Operador::where('id_empresa' ,'=',auth()->user()->id_empresa)
-            ->whereNotIn('id', $operadorAsignados)
-                ->orWhereNotIn('id', function ($query) {
-                    $query->select('id_operador')->from('asignaciones')->whereNull('id_operador');
-                })
-                ->get();
+                if ($esDiesel && !$dieselData) {
+                    $itemInfo['es_precarga'] = (bool) $g->es_precarga_combustible;
+                    $itemInfo['id_equipo_precarga'] = $g->id_equipo_precarga;
+                    $itemInfo['items'] = [$itemInfo];
+                    $dieselData = $itemInfo;
+                } elseif ($esDiesel) {
+                    // Varios gastos de diésel (carga propia + precarga heredada): se muestran sumados
+                    $dieselData['items'][] = $itemInfo;
+                    $dieselData['monto'] += $itemInfo['monto'];
+                    $dieselData['monto_formateado'] = '$' . number_format($dieselData['monto'], 2);
+                } else {
+                    $otrosGastosData[] = $itemInfo;
+                }
+            }
 
+            $esElemental = is_null($dineroViajeData) && is_null($dieselData) && empty($otrosGastosData);
 
-            $bancos = Bancos::where('id_empresa' ,'=',auth()->user()->id_empresa)->where('saldo', '>', '0')->get();
+            $sueldoViajeData = null;
+            if (floatval($asignacion->sueldo_viaje) > 0) {
+                $operador = \App\Models\Operador::find($asignacion->id_operador);
+                $sueldoViajeData = [
+                    'monto' => floatval($asignacion->sueldo_viaje),
+                    'monto_formateado' => '$' . number_format($asignacion->sueldo_viaje, 2),
+                    'operador_nombre' => $operador?->nombre ?? 'Operador asignado',
+                ];
+            }
 
-            return view('planeacion.resultado_equipos', ['bancos' => $bancos, 'dolysNoAsignados' => $dolysNoAsignados, 'camionesNoAsignados' => $camionesNoAsignados, 'chasisNoAsignados' => $chasisNoAsignados, 'operadorNoAsignados' => $operadorNoAsignados]);
+            $tracto = null;
+            $unidad = null;
+            $idTracto = $asignacion->id_camion ?: $asignacion->id_equipo;
+            if ($idTracto) {
+                $eq = \App\Models\Equipo::find($idTracto);
+                if ($eq) {
+                    $nombreUnidad = ($eq->id_equipo ? $eq->id_equipo . ' - ' : '') . ($eq->marca ?? 'Unidad');
+                    $tracto = [
+                        'id' => $eq->id,
+                        'id_equipo' => $eq->id_equipo,
+                        'placas' => $eq->placas,
+                        'descripcion' => $nombreUnidad,
+                        'nombre' => $nombreUnidad,
+                    ];
+                    $unidad = [
+                        'id' => $eq->id,
+                        'id_equipo' => $eq->id_equipo,
+                        'placas' => $eq->placas,
+                        'nombre' => $nombreUnidad,
+                    ];
+                }
+            }
 
+            return response()->json([
+                'success' => true,
+                'es_elemental' => $esElemental,
+                'contenedor' => [
+                    'id' => $contenedor->id,
+                    'num_contenedor' => $contenedor->num_contenedor,
+                ],
+                'dinero_viaje' => $dineroViajeData,
+                'sueldo_viaje' => $sueldoViajeData,
+                'diesel' => $dieselData,
+                'otros_gastos' => $otrosGastosData,
+                'tracto' => $tracto,
+                'unidad' => $unidad,
+            ]);
+
+        } catch (\Throwable $th) {
+            return response()->json([
+                'success' => false,
+                'mensaje' => 'Error al obtener resumen de gastos: ' . $th->getMessage(),
+            ], 500);
         }
+    }
+
+    public function combustiblePrecargadoEquipo($idEquipo)
+    {
+        try {
+            return response()->json($this->planeacionService->obtenerPrecargasCombustibleEquipo($idEquipo));
+        } catch (\Throwable $th) {
+            return response()->json([
+                'success' => false,
+                'mensaje' => 'Error al verificar combustible precargado: ' . $th->getMessage(),
+            ], 500);
+        }
+    }
+
+    public function anularPlaneacion(Request $request)
+    {
+        try {
+            $idContenedor = $request->idContenendor ?? $request->id_contenedor;
+            $res = $this->planeacionService->anularPlaneacion(
+                $idContenedor,
+                $request->numContenedor,
+                (int) Auth::user()->id_empresa,
+                Auth::user(),
+                $request->all()
+            );
+
+            return response()->json($res);
+        } catch (\Throwable $t) {
+            return response()->json([
+                "Titulo" => "Error",
+                "Mensaje" => "Error 500: " . $t->getMessage(),
+                "TMensaje" => "error"
+            ]);
+        }
+    }
+
+    public function finalizarViaje(Request $request)
+    {
+        $idContenedor = $request->idContenendor ?? $request->id_contenedor;
+        $res = $this->planeacionService->finalizarViaje($idContenedor, (int) Auth::user()->id_empresa);
+        $status = $res['code'] ?? 200;
+
+        return response()->json($res, $status);
+    }
+
+    public function infoViaje(Request $request)
+    {
+        $info = $this->planeacionService->obtenerInfoViaje((int) $request->id);
+
+        return response()->json($info);
+    }
+
+    public function guardarMensajeWhatsApp(Request $request)
+    {
+        $asignacion = Asignaciones::find($request->id_asignacion ?? $request->asignacion_id);
+        if ($asignacion) {
+            $asignacion->mensaje_compartido = $request->mensaje;
+            $asignacion->save();
+            return response()->json([
+                'ok' => true,
+                'success' => true,
+                'msg' => 'Mensaje guardado correctamente',
+                'message' => 'Mensaje guardado correctamente'
+            ]);
+        }
+        return response()->json([
+            'ok' => false,
+            'success' => false,
+            'msg' => 'Asignación no encontrada',
+            'message' => 'Asignación no encontrada'
+        ], 404);
+    }
+
+    public function initBoard(Request $request)
+    {
+        $data = $this->planeacionService->initBoard($request->all(), (int) Auth::user()->id_empresa, Auth::user());
+        return response()->json($data);
+    }
+
+    public function asignacion(AsignarPlaneacionRequest $request)
+    {
+        $res = $this->planeacionService->asignacion($request->all(), (int) Auth::user()->id_empresa, Auth::user());
+        return response()->json($res);
+    }
+
+    public function asignacionElemental(Request $request)
+    {
+        $res = $this->planeacionService->asignacionElemental($request->all(), (int) Auth::user()->id_empresa, Auth::user());
+        return response()->json($res);
+    }
+
+    public function validarSiEsFull($idContenedor, $numContenedor)
+    {
+        $esFull = false;
+        $doc = DocumCotizacion::where('num_contenedor', $numContenedor)->first();
+        if ($doc && !empty($doc->Cotizacion?->referencia_full)) {
+            $esFull = true;
+        }
+
+        return response()->json([
+            "esFull" => $esFull,
+        ]);
+    }
+
+    public function reprogramarViajes(Request $request)
+    {
+        $res = $this->planeacionService->reprogramarViajes((array) $request->viajes, Auth::user());
+        return response()->json($res);
+    }
+
+    public function editar($id)
+    {
+        $idEmpresa = Auth::user()->id_empresa;
+        $cotizacion = Cotizaciones::with(['DocCotizacion.Asignaciones', 'Cliente', 'Subcliente'])->findOrFail($id);
+
+        $asignacionIdEmpresa = $cotizacion->DocCotizacion?->Asignaciones?->id_empresa;
+        if ($cotizacion->id_empresa != $idEmpresa && $idEmpresa != 0 && $asignacionIdEmpresa != $idEmpresa) {
+            abort(403, 'No tienes permiso para editar esta planeación.');
+        }
+
+        $fecha = Carbon::now()->format('Y-m-d');
+        $proveedores = Proveedor::catalogoPrincipal()->where('id_empresa', '=', $idEmpresa)
+            ->whereIn('tipo', ['servicio de burreo', 'servicio de viaje'])
+            ->get();
+
+        $equipos = Equipo::where('id_empresa', '=', $idEmpresa)->get();
+        $operadores = Operador::where('id_empresa', '=', $idEmpresa)->get();
+        $bancos = $this->bancosService->getCuentasOption($idEmpresa, $fecha, $fecha, true);
+
+        $asignacion = $cotizacion->DocCotizacion?->Asignaciones;
+        $dineroViaje = null;
+        $gastosAsignados = collect();
+        $comprobacionesOperador = collect();
+
+        if ($asignacion) {
+            $dineroViaje = DineroContenedor::where('id_contenedor', $cotizacion->DocCotizacion->id)
+                ->where('motivo', 'Dinero para viaje')
+                ->first();
+
+            // Sincronizar gastos de operador que pudieran no tener registro en gastos unificados
+            $gastosOperadoresLegacy = \App\Models\GastosOperadores::withoutGlobalScope('no_eliminados')
+                ->where('id_asignacion', $asignacion->id)
+                ->where('estatus', '!=', 'eliminado')
+                ->get();
+
+            foreach ($gastosOperadoresLegacy as $go) {
+                $existeGasto = \App\Models\Gasto::where(function ($q) use ($go, $asignacion) {
+                    $q->where('origen_legacy', 'gastos_operadores')
+                      ->where('origen_legacy_id', $go->id);
+                })->orWhere(function ($q) use ($go, $asignacion) {
+                    $tipoClean = strtolower(trim($go->tipo));
+                    $prefijo = match (true) {
+                        str_contains($tipoClean, 'diesel') || str_contains($tipoClean, 'diésel') => 'asignacion_planeacionGDI02',
+                        str_contains($tipoClean, 'urea') => 'asignacion_planeacionGU001',
+                        default => 'asignacion_planeacion' . $go->tipo,
+                    };
+                    $q->where('origen_legacy_id', $asignacion->id)
+                      ->where('origen_legacy', 'like', $prefijo . '%');
+                })->exists();
+
+                if (!$existeGasto) {
+                    try {
+                        app(\App\Services\GastosService::class)->registrarDesdeGastoOperador($go);
+                    } catch (\Throwable $t) {
+                        Log::warning('No se pudo auto-sincronizar gasto operador en editar planeacion: ' . $t->getMessage());
+                    }
+                }
+            }
+
+            // Gastos de planeación asignados al viaje (excluye comprobaciones de viáticos del chofer)
+            $gastosAsignados = \App\Models\Gasto::with(['pagos.cuentaBancaria'])
+                ->where(function ($query) use ($asignacion) {
+                    $query->where('origen_legacy_id', $asignacion->id)
+                          ->where('origen_legacy', 'like', 'asignacion_planeacion%');
+                })
+                ->where('estatus', '!=', 'cancelado')
+                ->where('tipo_gasto', '!=', 'sueldo')
+                ->where('tipo_gasto', '!=', 'operador')
+                ->where(function ($q) {
+                    $q->whereNull('origen_legacy')->orWhereNotIn('origen_legacy', [
+                        'asignacion_sueldo_operador',
+                        'asignacion_anticipo_operador',
+                        'gastos_operadores',
+                        'viaticos_operadores',
+                        'comprobacion_viaticos',
+                    ]);
+                })
+                ->get();
+
+            // Comprobaciones de viáticos subidas por el operador
+            $comprobacionesOperador = \App\Models\Gasto::with(['pagos.cuentaBancaria'])
+                ->where(function ($query) use ($asignacion) {
+                    $query->where(function ($q) use ($asignacion) {
+                        $q->where('origen_legacy_id', $asignacion->id)
+                          ->whereIn('origen_legacy', ['gastos_operadores', 'viaticos_operadores', 'comprobacion_viaticos']);
+                    })->orWhere(function ($q) use ($asignacion) {
+                        $q->where('origen_legacy_id', $asignacion->id)
+                          ->where('tipo_gasto', 'operador');
+                    })->orWhereHas('vinculos', function ($q) use ($asignacion) {
+                        $q->where('vinculable_type', Asignaciones::class)
+                          ->where('vinculable_id', $asignacion->id)
+                          ->where('tipo_vinculo', 'operador');
+                    });
+                })
+                ->where('estatus', '!=', 'cancelado')
+                ->where('concepto', 'not like', '%sueldo%')
+                ->where('concepto', 'not like', '%dinero para viaje%')
+                ->get();
+        }
+
+        $desgloseDiesel = $this->planeacionService->obtenerDesgloseDieselViaje(
+            $asignacion,
+            $cotizacion,
+            $cotizacion->DocCotizacion?->num_contenedor,
+            $gastosAsignados
+        );
+
+        return view('planeacion.edit', compact(
+            'cotizacion',
+            'equipos',
+            'operadores',
+            'proveedores',
+            'bancos',
+            'asignacion',
+            'dineroViaje',
+            'gastosAsignados',
+            'comprobacionesOperador',
+            'desgloseDiesel'
+        ));
+    }
+
+    public function updatePlaneacion(Request $request, $idCotizacion)
+    {
+        $res = $this->planeacionService->updatePlaneacion((int) $idCotizacion, $request->all(), (int) Auth::user()->id_empresa, Auth::user());
+
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json($res);
+        }
+
+        return redirect()->route('index.planeacion')->with('success', $res['Mensaje'] ?? 'Planeación actualizada correctamente.');
+    }
+
+    public function update(Request $request, $id)
+    {
+        return $this->updatePlaneacion($request, $id);
+    }
+
+    public function comboUnidades(Request $request)
+    {
+        $fechaInicio = $request->fecha_inicio;
+        $fechaFin = $request->fecha_fin;
+        $idEmpresa = Auth::user()->id_empresa;
+
+        if ($fechaInicio && $fechaFin) {
+            $asignacionesEnRango = Asignaciones::where('id_empresa', '=', $idEmpresa)
+                ->where(function ($query) use ($fechaInicio, $fechaFin) {
+                    $query->whereBetween('fecha_inicio', [$fechaInicio, $fechaFin])
+                        ->orWhereBetween('fecha_fin', [$fechaInicio, $fechaFin])
+                        ->orWhere(function ($q) use ($fechaInicio, $fechaFin) {
+                            $q->where('fecha_inicio', '<=', $fechaInicio)
+                              ->where('fecha_fin', '>=', $fechaFin);
+                        });
+                });
+
+            $camionesAsignados = (clone $asignacionesEnRango)
+                ->whereNotNull('id_camion')
+                ->pluck('id_camion');
+
+            $camionesNoAsignados = Equipo::where('id_empresa', '=', $idEmpresa)
+                ->where('tipo', 'LIKE', '%Tractos%')
+                ->whereNotIn('id', $camionesAsignados)
+                ->get();
+
+            $chasisAsignados = (clone $asignacionesEnRango)
+                ->whereNotNull('id_chasis')
+                ->pluck('id_chasis');
+
+            $chasisNoAsignados = Equipo::where('id_empresa', '=', $idEmpresa)
+                ->where('tipo', 'LIKE', '%Chasis%')
+                ->whereNotIn('id', $chasisAsignados)
+                ->get();
+
+            $dolysAsignados = (clone $asignacionesEnRango)
+                ->whereNotNull('id_dolys')
+                ->pluck('id_camion');
+
+            $dolysNoAsignados = Equipo::where('id_empresa', '=', $idEmpresa)
+                ->where('tipo', 'LIKE', '%Dolys%')
+                ->whereNotIn('id', $dolysAsignados)
+                ->get();
+
+            return response()->json([
+                "camiones" => $camionesNoAsignados,
+                "chasis" => $chasisNoAsignados,
+                "dolys" => $dolysNoAsignados,
+            ]);
+        }
+
+        return response()->json(["camiones" => [], "chasis" => [], "dolys" => []]);
+    }
+
+    public function guardarOtrosGastosPlaneacion($r, $num_Contenedor, $idOperadorViaje)
+    {
+        $filas = is_array($r) ? $r : ($r->filasOtrosGastos ? (is_array($r->filasOtrosGastos) ? $r->filasOtrosGastos : json_decode($r->filasOtrosGastos, true)) : []);
+        return $this->planeacionService->guardarOtrosGastosPlaneacion(
+            $filas ?: [],
+            $num_Contenedor,
+            $idOperadorViaje,
+            (int) Auth::user()->id_empresa,
+            Auth::user()
+        );
+    }
+
+    public function sincronizarOtrosGastosPlaneacion($r, Asignaciones $asignacion, DocumCotizacion $contenedor, $idOperadorViaje)
+    {
+        $filas = is_array($r->filasOtrosGastos) ? $r->filasOtrosGastos : json_decode($r->filasOtrosGastos, true);
+        return $this->planeacionService->sincronizarOtrosGastosPlaneacion(
+            $filas ?: [],
+            $asignacion,
+            $contenedor,
+            $idOperadorViaje,
+            (int) Auth::user()->id_empresa,
+            Auth::user()
+        );
     }
 
     public function edit_fecha(Request $request)
     {
-        $id = $request->get('urlId');
-        $urlId = $request->get('urlId');
-
-        $cotizaciones = Cotizaciones::find($urlId);
-        
-        if($request->get('finzalizar_vieje') != NULL){
-            
-            $cotizaciones->estatus = $request->get('finzalizar_vieje');
-            
-        }
-        $cotizaciones->update();
-
-        $asignaciones = Asignaciones::where('id_contenedor','=',$cotizaciones->id)->first();
-
-        if($request->get('finzalizar_vieje') == 'Finalizado'){
-            $asignaciones->fecha_inicio = null;
-            $asignaciones->fecha_fin = null;
-        }else{
-            $asignaciones->fecha_inicio = $request->get('nuevaFechaInicio');
-            $asignaciones->fecha_fin = $request->get('nuevaFechaFin');
+        $cotizacion = Cotizaciones::find($request->get('urlId'));
+        if ($request->get('finzalizar_vieje') != null && $cotizacion) {
+            $cotizacion->estatus = $request->get('finzalizar_vieje');
+            $cotizacion->save();
         }
 
-        $asignaciones->nombreOperadorSub = $request->get('nombreOperadorSub');
-        $asignaciones->telefonoOperadorSub = $request->get('telefonoOperadorSub');
-        $asignaciones->placasOperadorSub = $request->get('placasOperadorSub');
-
-        $asignaciones->update();
-
-        // Devuelve una respuesta, por ejemplo:
-        return response()->json(['message' => 'Cambios aplicados correctamente','TMensaje' => 'success']);
+        return redirect()->route('index.planeacion');
     }
 
-    
-    public function advance_planeaciones(Request $request) {
-        $cotizaciones = Cotizaciones::where('id_empresa' ,'=',auth()->user()->id_empresa)->where('estatus', '=', 'Aprobada')->where('estatus_planeacion', '=', NULL)->get();
+    public function advance_planeaciones(Request $request)
+    {
+        $idEmpresa = Auth::user()->id_empresa;
+        $cotizaciones = Cotizaciones::where('id_empresa', '=', $idEmpresa)->where('estatus', '=', 'Aprobada')->where('estatus_planeacion', '=', null)->get();
         $numCotizaciones = $cotizaciones->count();
-        $proveedores = Proveedor::where('id_empresa' ,'=',auth()->user()->id_empresa)
-        ->where(function ($query) {
-            $query->where('tipo', '=', 'servicio de burreo')
-                  ->orwhere('tipo', '>=', 'servicio de viaje');
-        })
-        ->get();
+        $proveedores = Proveedor::where('id_empresa', '=', $idEmpresa)
+            ->where(fn ($q) => $q->where('tipo', '=', 'servicio de burreo')->orWhere('tipo', '>=', 'servicio de viaje'))
+            ->get();
 
-        $equipos = Equipo::where('id_empresa' ,'=',auth()->user()->id_empresa)->get();
-        $operadores = Operador::where('id_empresa' ,'=',auth()->user()->id_empresa)->get();
-        $events = [];
-
-        $appointments = Asignaciones::where('id_empresa' ,'=',auth()->user()->id_empresa)->get();
-
-
-        foreach ($appointments as $appointment) {
-            if($appointment->id_operador == NULL){
-                $description = 'Proveedor: ' . $appointment->Proveedor->nombre . ' - ' . $appointment->Proveedor->telefono . '<br>' . 'Costo viaje: ' . $appointment->precio;
-                $tipo = 'S';
-            }else{
-                if($appointment->Contenedor->Cotizacion->tipo_viaje == 'Sencillo'){
-                    $description = 'Tipo viaje: ' . $appointment->Contenedor->Cotizacion->tipo_viaje . '<br> <br>' .
-                    'Operador: ' . $appointment->Operador->nombre . ' - ' . $appointment->Operador->telefono . '<br>' .
-                    'Camion: ' . ' #' . $appointment->Camion->id_equipo . ' - ' . $appointment->Camion->num_serie . ' - ' . $appointment->Camion->modelo . '<br>' .
-                    'Chasis: ' . $appointment->Chasis->num_serie . ' - ' . $appointment->Chasis->modelo . '<br>';
-                }elseif($appointment->Contenedor->Cotizacion->tipo_viaje == 'Full'){
-                    $description = 'Tipo viaje: ' . $appointment->Contenedor->Cotizacion->tipo_viaje . '<br> <br>' .
-                    'Operador: ' . $appointment->Operador->nombre . ' - ' . $appointment->Operador->telefono . '<br>' .
-                    'Camion: ' . ' #' . $appointment->Camion->id_equipo . ' - ' . $appointment->Camion->num_serie . ' - ' . $appointment->Camion->modelo . '<br>' .
-                    'Chasis: ' . $appointment->Chasis->num_serie . ' - ' . $appointment->Chasis->modelo . '<br>' .
-                    'Chasis 2: ' . $appointment->Chasis2->num_serie . ' - ' . $appointment->Chasis2->modelo . '<br>' .
-                    'Doly: ' . $appointment->Doly->num_serie . ' - ' . $appointment->Doly->modelo . '<br>';
-                }
-                $tipo = 'P';
-            }
-
-            $coordenadas = Coordenadas::where('id_asignacion', '=', $appointment->id)->first();
-
-            $description = str_replace('<br>', "\n", $description);
-
-            $isOperadorNull = $appointment->id_operador === NULL;
-
-            $event = [
-                'title' => $tipo .' / '. $appointment->Contenedor->Cotizacion->Cliente->nombre . ' / #' . $appointment->Contenedor->Cotizacion->DocCotizacion->num_contenedor,
-                'description' => $description,
-                'start' => $appointment->fecha_inicio,
-                'end' => $appointment->fecha_fin,
-                'urlId' => $appointment->id,
-                'idCotizacion' => $appointment->Contenedor->id_cotizacion,
-                'isOperadorNull' => $isOperadorNull,
-                'nombreOperadorSub' => $appointment->nombreOperadorSub ?? '',
-                'telefonoOperadorSub' => $appointment->telefonoOperadorSub ?? '',
-                'placasOperadorSub' => $appointment->placasOperadorSub ?? '',
-            ];
-
-
-            // Verificar si $coordenadas no es null antes de acceder a su propiedad id
-            if ($coordenadas !== null) {
-                $event['idCoordenda'] = $appointment->id;
-            }
-
-            if ($appointment->Operador !== null) {
-                $event['telOperador'] = $appointment->Operador->telefono;
-            }
-            // else{
-            //     $event['telOperador'] = '5585314498';
-            // }
-
-            $events[] = $event;
-
-        }
+        $equipos = Equipo::where('id_empresa', '=', $idEmpresa)->get();
+        $operadores = Operador::where('id_empresa', '=', $idEmpresa)->get();
 
         $planeaciones = Asignaciones::join('docum_cotizacion', 'asignaciones.id_contenedor', '=', 'docum_cotizacion.id')
-        ->where('asignaciones.fecha_inicio', '!=', NULL)->where('asignaciones.id_empresa' ,'=',auth()->user()->id_empresa)
-        ->select('asignaciones.*', 'docum_cotizacion.num_contenedor')
-        ->get();
+            ->whereNotNull('asignaciones.fecha_inicio')->where('asignaciones.id_empresa', '=', $idEmpresa)
+            ->select('asignaciones.*', 'docum_cotizacion.num_contenedor')
+            ->get();
 
-        $asignaciones = Asignaciones::where('id_empresa' ,'=', auth()->user()->id_empresa);
-
+        $asignaciones = Asignaciones::where('id_empresa', '=', $idEmpresa);
         if ($request->contenedor !== null) {
             $asignaciones = $asignaciones->where('id', $request->contenedor);
         }
-
         $asignaciones = $asignaciones->first();
 
-        return view('planeacion.index', compact('equipos', 'operadores', 'events',  'cotizaciones', 'proveedores', 'numCotizaciones', 'asignaciones', 'planeaciones'));
+        return view('planeacion.index', compact('equipos', 'operadores', 'cotizaciones', 'proveedores', 'numCotizaciones', 'asignaciones', 'planeaciones'));
     }
 
-    public function advance_planeaciones_faltantes(Request $request) {
-        $cotizaciones = Cotizaciones::where('id_empresa' ,'=',auth()->user()->id_empresa)->where('estatus', '=', 'Aprobada')->where('estatus_planeacion', '=', NULL)->get();
+    public function advance_planeaciones_faltantes(Request $request)
+    {
+        $idEmpresa = Auth::user()->id_empresa;
+        $cotizaciones = Cotizaciones::where('id_empresa', '=', $idEmpresa)->where('estatus', '=', 'Aprobada')->whereNull('estatus_planeacion')->get();
         $numCotizaciones = $cotizaciones->count();
-        $proveedores = Proveedor::where('id_empresa' ,'=',auth()->user()->id_empresa)
-        ->where(function ($query) {
-            $query->where('tipo', '=', 'servicio de burreo')
-                  ->orwhere('tipo', '>=', 'servicio de viaje');
-        })
-        ->get();
+        $proveedores = Proveedor::where('id_empresa', '=', $idEmpresa)
+            ->where(fn ($q) => $q->where('tipo', '=', 'servicio de burreo')->orWhere('tipo', '>=', 'servicio de viaje'))
+            ->get();
 
-        $equipos = Equipo::where('id_empresa' ,'=',auth()->user()->id_empresa)->get();
-        $operadores = Operador::where('id_empresa' ,'=',auth()->user()->id_empresa)->get();
-        $events = [];
-
-        $appointments = Asignaciones::where('id_empresa' ,'=',auth()->user()->id_empresa)->get();
-
-
-        foreach ($appointments as $appointment) {
-            if($appointment->id_operador == NULL){
-                $description = 'Proveedor: ' . $appointment->Proveedor->nombre . ' - ' . $appointment->Proveedor->telefono . '<br>' . 'Costo viaje: ' . $appointment->precio;
-                $tipo = 'S';
-            }else{
-                if($appointment->Contenedor->Cotizacion->tipo_viaje == 'Sencillo'){
-                    $description = 'Tipo viaje: ' . $appointment->Contenedor->Cotizacion->tipo_viaje . '<br> <br>' .
-                    'Operador: ' . $appointment->Operador->nombre . ' - ' . $appointment->Operador->telefono . '<br>' .
-                    'Camion: ' . ' #' . $appointment->Camion->id_equipo . ' - ' . $appointment->Camion->num_serie . ' - ' . $appointment->Camion->modelo . '<br>' .
-                    'Chasis: ' . $appointment->Chasis->num_serie . ' - ' . $appointment->Chasis->modelo . '<br>';
-                }elseif($appointment->Contenedor->Cotizacion->tipo_viaje == 'Full'){
-                    $description = 'Tipo viaje: ' . $appointment->Contenedor->Cotizacion->tipo_viaje . '<br> <br>' .
-                    'Operador: ' . $appointment->Operador->nombre . ' - ' . $appointment->Operador->telefono . '<br>' .
-                    'Camion: ' . ' #' . $appointment->Camion->id_equipo . ' - ' . $appointment->Camion->num_serie . ' - ' . $appointment->Camion->modelo . '<br>' .
-                    'Chasis: ' . $appointment->Chasis->num_serie . ' - ' . $appointment->Chasis->modelo . '<br>' .
-                    'Chasis 2: ' . $appointment->Chasis2->num_serie . ' - ' . $appointment->Chasis2->modelo . '<br>' .
-                    'Doly: ' . $appointment->Doly->num_serie . ' - ' . $appointment->Doly->modelo . '<br>';
-                }
-                $tipo = 'P';
-            }
-
-            $coordenadas = Coordenadas::where('id_asignacion', '=', $appointment->id)->first();
-
-            $description = str_replace('<br>', "\n", $description);
-
-            $isOperadorNull = $appointment->id_operador === NULL;
-
-            $event = [
-                'title' => $tipo .' / '. $appointment->Contenedor->Cotizacion->Cliente->nombre . ' / #' . $appointment->Contenedor->Cotizacion->DocCotizacion->num_contenedor,
-                'description' => $description,
-                'start' => $appointment->fecha_inicio,
-                'end' => $appointment->fecha_fin,
-                'urlId' => $appointment->id,
-                'idCotizacion' => $appointment->Contenedor->id_cotizacion,
-                'isOperadorNull' => $isOperadorNull,
-                'nombreOperadorSub' => $appointment->nombreOperadorSub ?? '',
-                'telefonoOperadorSub' => $appointment->telefonoOperadorSub ?? '',
-                'placasOperadorSub' => $appointment->placasOperadorSub ?? '',
-            ];
-
-
-            // Verificar si $coordenadas no es null antes de acceder a su propiedad id
-            if ($coordenadas !== null) {
-                $event['idCoordenda'] = $appointment->id;
-            }
-
-            if ($appointment->Operador !== null) {
-                $event['telOperador'] = $appointment->Operador->telefono;
-            }
-            // else{
-            //     $event['telOperador'] = '5585314498';
-            // }
-
-            $events[] = $event;
-
-        }
+        $equipos = Equipo::where('id_empresa', '=', $idEmpresa)->get();
+        $operadores = Operador::where('id_empresa', '=', $idEmpresa)->get();
 
         $planeaciones = Asignaciones::join('docum_cotizacion', 'asignaciones.id_contenedor', '=', 'docum_cotizacion.id')
-        ->where('asignaciones.fecha_inicio', '!=', NULL)->where('asignaciones.id_empresa' ,'=',auth()->user()->id_empresa)
-        ->select('asignaciones.*', 'docum_cotizacion.num_contenedor')
-        ->get();
+            ->whereNotNull('asignaciones.fecha_inicio')->where('asignaciones.id_empresa', '=', $idEmpresa)
+            ->select('asignaciones.*', 'docum_cotizacion.num_contenedor')
+            ->get();
 
-        $cotizaciones_faltantes = Cotizaciones::where('id_empresa' ,'=',auth()->user()->id_empresa)->where('estatus', '=', 'Aprobada')->where('estatus_planeacion', '=', NULL);
-
+        $cotizaciones_faltantes = Cotizaciones::where('id_empresa', '=', $idEmpresa)->where('estatus', '=', 'Aprobada')->whereNull('estatus_planeacion');
         if ($request->contenedor_faltantes !== null) {
             $cotizaciones_faltantes = $cotizaciones_faltantes->where('id', $request->contenedor_faltantes);
         }
-
         $cotizaciones_faltantes = $cotizaciones_faltantes->first();
 
-        return view('planeacion.index', compact('equipos', 'operadores', 'events',  'cotizaciones', 'proveedores', 'numCotizaciones', 'cotizaciones_faltantes', 'planeaciones'));
+        return view('planeacion.index', compact('equipos', 'operadores', 'cotizaciones', 'proveedores', 'numCotizaciones', 'cotizaciones_faltantes', 'planeaciones'));
     }
-
 }

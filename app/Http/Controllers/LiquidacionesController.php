@@ -2,419 +2,364 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\SaldoInsuficienteException;
+use App\Http\Requests\AplicarLiquidacionRequest;
+use App\Http\Requests\JustificarGastosRequest;
 use App\Models\Asignaciones;
-use App\Models\BancoDineroOpe;
-use App\Models\Bancos;
-use App\Models\DocumCotizacion;
-use App\Models\GastosOperadores;
-use App\Models\Cotizaciones;
-use App\Models\Operador;
-use App\Models\Liquidaciones;
-use App\Models\LiquidacionContenedor;
-use App\Models\ViaticosOperador;
-use App\Models\Prestamo;
-use App\Models\PagoPrestamo;
-use App\Models\DineroContenedor;
+use App\Services\BancosService;
+use App\Services\EquipoService;
+use App\Services\LiquidacionesService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
-use Carbon\Carbon;
-use DB;
-use Log;
-use Auth;
-use PDF;
-
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 
 class LiquidacionesController extends Controller
 {
-    public function index(){
-       return view('liquidaciones.index');
+    protected LiquidacionesService $liquidacionesService;
+    protected BancosService $bancosService;
+    protected EquipoService $equipoService;
+
+    public function __construct(
+        LiquidacionesService $liquidacionesService,
+        BancosService $bancosService,
+        EquipoService $equipoService
+    ) {
+        $this->liquidacionesService = $liquidacionesService;
+        $this->bancosService = $bancosService;
+        $this->equipoService = $equipoService;
     }
 
-    public function getPagosOperadores(Request $r){
-        $asignacion_operador = Asignaciones::join('operadores', 'asignaciones.id_operador', '=', 'operadores.id')
-        ->where('asignaciones.id_empresa', '=',auth()->user()->id_empresa)
-        ->where('asignaciones.id_proveedor', '=', NULL)
-        ->where('asignaciones.estatus_pagado', '=', 'Pendiente Pago')
-        
-        ->select('asignaciones.id_operador', DB::raw('COUNT(*) as total_cotizaciones'), DB::raw('SUM(sueldo_viaje) as sueldo_viaje'),DB::raw('SUM(dinero_viaje) as dinero_viaje'),DB::raw('SUM(restante_pago_operador) as total_pago'))
-        ->groupBy('asignaciones.id_operador')
-        ->get();
-
-        $datosPago = $asignacion_operador->map(function($ope){
-            return [
-                "IdOperador" => $ope->id_operador,
-                "Operador" => (!is_null($ope->operador)) ?$ope->operador->nombre: 'N/A',
-                "SueldoViaje" => $ope->sueldo_viaje,
-                "DineroViaje" => $ope->dinero_viaje,
-                "MontoPago" => $ope->total_pago,
-                "ViajesRealizados" => $ope->total_cotizaciones
-            ];
-        });
-
-        return $datosPago;
+    public function index()
+    {
+        return view('liquidaciones.index');
     }
 
-    public function show($id){
-        $operador = Operador::where('id', '=', $id)->where('id_empresa', '=',auth()->user()->id_empresa)->first();
-        $bancos = Bancos::where('id_empresa' ,'=',auth()->user()->id_empresa)->get();
+    public function getPagosOperadores(Request $r)
+    {
+        $datosPago = $this->liquidacionesService->getPagosOperadores((int) Auth::user()->id_empresa);
 
-        if(is_null($operador)){
+        return response()->json($datosPago);
+    }
+
+    public function getpagosOperadoressaldo()
+    {
+        $datosPago = $this->liquidacionesService->getPagosOperadoresSaldo((int) Auth::user()->id_empresa);
+
+        return response()->json($datosPago);
+    }
+
+    public function show($id)
+    {
+        $datos = $this->liquidacionesService->getDatosShow((int) $id, (int) Auth::user()->id_empresa);
+
+        if (!$datos) {
             return "No existe información";
         }
 
-        return view('liquidaciones.show', compact('operador','id','bancos'));
+        return view('liquidaciones.show', $datos);
     }
 
-    public function getViajesOperador(Request $r){
+    public function getViajesOperador(Request $r)
+    {
+        $data = $this->liquidacionesService->getViajesOperador((int) $r->operador, (int) Auth::user()->id_empresa);
 
-        $suma_por_asignacion = DB::table('dinero_contenedor')
-        ->join('asignaciones', 'dinero_contenedor.id_contenedor', '=', 'asignaciones.id_contenedor')
-        ->where('asignaciones.id_empresa', auth()->user()->id_empresa)
-        ->where('asignaciones.estatus_pagado', 'Pendiente Pago')
-        ->whereNull('asignaciones.id_proveedor')
-        ->where('asignaciones.id_operador', $r->operador)
-        ->select(
-            'dinero_contenedor.id_contenedor',
-            DB::raw('SUM(dinero_contenedor.monto) as total_monto')
-        )
-        ->groupBy('dinero_contenedor.id_contenedor')
-        ->get();
-
-        $montos = $suma_por_asignacion->keyBy('id_contenedor');
-
-        $asignacion_operador = Asignaciones::where('id_empresa', '=',auth()->user()->id_empresa)
-        ->where('estatus_pagado', '=', 'Pendiente Pago')
-        ->where('id_proveedor', '=', NULL)
-        ->where('id_operador', '=', $r->operador)
-        ->get();
-
-        $asignacion_operador->each(function ($asignacion) use ($montos) {
-            $asignacion->total_monto = $montos[$asignacion->id_contenedor]->total_monto ?? 0;
-        });
-
-        $contenedores = $asignacion_operador->map(function($c){
-            
-            $numContenedor = $c->contenedor->num_contenedor;
-
-            if(!is_null($c->contenedor->cotizacion->referencia_full)){
-                $secundaria = Cotizaciones::where('referencia_full', $c->contenedor->cotizacion->referencia_full)
-                        ->where('jerarquia', 'Secundario')
-                        ->with('DocCotizacion.Asignaciones')
-                        ->first();
-
-                    if ($secundaria && $secundaria->DocCotizacion) {
-                        $numContenedor .= ' / ' . $secundaria->DocCotizacion->num_contenedor;
-                    }
-            }
-
-            $justificaciones = (!is_null($c->justificacion)) ? $c->justificacion->sum('monto') : 0;
-
-            return [
-                "IdAsignacion" => $c->id,
-                "IdOperador" => $c->id_operador,
-                "IdContenedor" => $c->id_contenedor,
-                "Contenedores" => $numContenedor,
-                "ContenedorPrincipal" => $c->contenedor->num_contenedor,
-                "SueldoViaje" => $c->sueldo_viaje,
-                "DineroViaje" => $c->total_monto,
-                "GastosJustificados" => $justificaciones,
-                "MontoPago" => $c->sueldo_viaje - $c->total_monto + $justificaciones,
-                "FechaInicia" => $c->fecha_inicio,
-                "FechaTermina" => $c->fecha_fin
-            ];
-        });
-
-        $totalPago = $asignacion_operador->sum('restante_pago_operador');
-        $numeroViajes = $asignacion_operador->count();
-
-        $bancos = Bancos::where('id_empresa' ,'=',auth()->user()->id_empresa)->get();
-        $gastos_ope = GastosOperadores::where('id_operador', '=', $r->operador)->get();
-
-        $prestamos = Prestamo::where('id_operador', $r->operador)->where('saldo_actual','>',0)->get();
-
-        return response()->json([
-            "viajes" => $contenedores, 
-            "totalPago" => $totalPago, 
-            "prestamos" => $prestamos,
-            "numViajes" => $numeroViajes, 
-            "data" => $asignacion_operador
-        ]);
+        return response()->json($data);
     }
 
-    public function justificarGastos(Request $r){
-        try{
-            DB::beginTransaction();
-            $idEmpresa = auth()->user()->id_empresa;
-            $documCotizacion = DocumCotizacion::where('num_contenedor',$r->numContenedor)
-                                              ->where('id_empresa', $idEmpresa)
-                                              ->first();
-            ViaticosOperador::insert([
-                                        "id_cotizacion" => $documCotizacion->id_cotizacion,
-                                        "descripcion_gasto" => $r->txtDescripcion,
-                                        "monto" => $r->montoJustificacion
-                                    ]);
+    public function justificarGastos(JustificarGastosRequest $r)
+    {
+        try {
+            $this->liquidacionesService->justificarGasto($r->validated(), Auth::user());
 
-            $asignacion = Asignaciones::where('id_contenedor',$documCotizacion->id)->update([
-                "restante_pago_operador" => DB::raw('restante_pago_operador + '.$r->montoJustificacion)
+            return response()->json([
+                "Titulo" => "Correcto",
+                "Mensaje" => "Datos guardados con exito",
+                "TMensaje" => "success"
             ]);
-
-            //Los gastos que sean justificados por el operador, deberan reflejarse en el viaje correspondiente
-                                                
-             $asignacion = Asignaciones::where('id_contenedor', $documCotizacion->id)->first();
-
-             $datosGasto = [
-                            "id_cotizacion" => $documCotizacion->id_cotizacion,
-                            "id_banco" => null,
-                            "id_asignacion" => $asignacion->id,
-                            "id_operador" => $asignacion->id_operador,
-                            "cantidad" => ($r->montoJustificacion > $r->sinJustificar) ? $r->sinJustificar : $r->montoJustificacion, //Registrar solo el monto por justificar del dinero entregado para viaje, el excedente se registra en otra partida
-                            "tipo" => $r->txtDescripcion,
-                            "estatus" =>  'Pagado' ,
-                            "fecha_pago" => null,
-                            "pago_inmediato" => 1,
-                            "created_at" => Carbon::now()
-                           ];
-
-             GastosOperadores::insert($datosGasto);
-
-             //Registramos el excedente en una nueva partida y lo dejamos como pendiente de pago
-             if($r->montoJustificacion > $r->sinJustificar){
-                $datosGasto = [
-                    "id_cotizacion" => $documCotizacion->id_cotizacion,
-                    "id_banco" => null,
-                    "id_asignacion" => $asignacion->id,
-                    "id_operador" => $asignacion->id_operador,
-                    "cantidad" => $r->montoJustificacion - $r->sinJustificar, //Registrar solo el monto por justificar del dinero entregado para viaje, el exedente se registra en otra partida
-                    "tipo" => $r->txtDescripcion . "** Excedente",
-                    "estatus" =>  'Pago Pendiente' ,
-                    "fecha_pago" => null,
-                    "pago_inmediato" => 0,
-                    "created_at" => Carbon::now()
-                   ];
-
-                GastosOperadores::insert($datosGasto);
-             }
-             //Fin
-
-            DB::commit();
-
-            return response()->json(["Titulo" => "Correcto", "Mensaje" => "Datos guardados con exito", "TMensaje" => "success"]);
-        }catch(\Throwable $t){
-            DB::rollback();
+        } catch (\Throwable $t) {
             $uniqid = uniqid();
-            Log::channel('daily')->info("Codigo: $uniqid, Error: LiquidacionesController/justificarGastos ".$t->getMessage());
-            return response()->json(["Titulo" =>"Ha ocurrido un problema", "Mensaje" => "Codigo error: $uniqid. Mensaje: ".$t->getMessage(), "TMensaje" => "error"]);
+            Log::channel('daily')->info("Codigo: $uniqid, Error: LiquidacionesController/justificarGastos " . $t->getMessage());
 
-        }
-    }
-
-    public function agregarDineroViaje(Request $request){
-        try{
-            DB::beginTransaction();
-            $idEmpresa = auth()->user()->id_empresa;
-            $documCotizacion = DocumCotizacion::where('num_contenedor',$request->numContenedor)
-                                              ->where('id_empresa', $idEmpresa)
-                                              ->first();
-
-
-            $asignacion = Asignaciones::where('id_contenedor',$documCotizacion->id)->update([
-                "restante_pago_operador" => DB::raw('restante_pago_operador - '.$request->montoJustificacion)
+            return response()->json([
+                "Titulo" => "Ha ocurrido un problema",
+                "Mensaje" => "Codigo error: $uniqid. Mensaje: " . $t->getMessage(),
+                "TMensaje" => "error"
             ]);
+        }
+    }
 
-             $asignacion = Asignaciones::where('id_contenedor', $documCotizacion->id)->first();
+    public function justificarGastosMultiples(Request $r)
+    {
+        try {
+            $filas = $r->input('filas', []);
+            $this->liquidacionesService->justificarGastosMultiples($filas, Auth::user());
 
-            $dineroViaje = new DineroContenedor;
-            $dineroViaje->id_contenedor = $asignacion->id_contenedor;
-            $dineroViaje->id_banco = $request->get('bank');
-            $dineroViaje->motivo = $request->txtDescripcion;
-            $dineroViaje->monto = $request->montoJustificacion;
-            $dineroViaje->fecha_entrega_monto = date('Y-m-d');
-            $dineroViaje->save();
-
-             $contenedoresAbonos = [];
-            $contenedorAbono = [
-                'num_contenedor' => $request->numContenedor,
-                'abono' => $request->get('montoJustificacion')
-            ];
-
-            array_push($contenedoresAbonos, $contenedorAbono);
-
-            Bancos::where('id' ,'=',$request->get('bank'))->update(["saldo" => DB::raw("saldo - ". $request->get('montoJustificacion'))]);
-            BancoDineroOpe::insert([[
-                                    'id_operador' => $asignacion->id_operador, 
-                                    'id_banco1' => $request->get('bank'),
-                                    'monto1' => $request->get('montoJustificacion'),
-                                    'fecha_pago' => date('Y-m-d'),
-                                    'tipo' => 'Salida',
-                                    'id_empresa' => auth()->user()->id_empresa,
-                                    'contenedores' => json_encode($contenedoresAbonos),
-                                    'descripcion_gasto' => 'Dinero para viaje: '.$request->txtDescripcion
-                                ]]);
-
-            DB::commit();
-            return response()->json(["Titulo" => "Correcto", "Mensaje" => "Datos guardados con exito", "TMensaje" => "success"]);
-
-        }catch(\Throwable $t){
-            DB::rollback();
+            return response()->json([
+                "Titulo" => "Correcto",
+                "Mensaje" => "Justificaciones guardadas correctamente",
+                "TMensaje" => "success"
+            ]);
+        } catch (\Throwable $t) {
             $uniqid = uniqid();
-            Log::channel('daily')->info("Codigo: $uniqid, Error: LiquidacionesController/agregarDineroViaje ".$t->getMessage());
-            return response()->json(["Titulo" =>"Ha ocurrido un problema", "Mensaje" => "Codigo error: $uniqid. Mensaje: ".$t->getMessage(), "TMensaje" => "error"]);
+            Log::channel('daily')->info("Codigo: $uniqid, Error: LiquidacionesController/justificarGastosMultiples " . $t->getMessage());
+
+            return response()->json([
+                "Titulo" => "Ha ocurrido un problema",
+                "Mensaje" => "Codigo error: $uniqid. Mensaje: " . $t->getMessage(),
+                "TMensaje" => "error"
+            ]);
         }
     }
 
-    public function aplicarPago(Request $request){
-        try{
-            DB::beginTransaction();
+    public function agregarDineroViaje(Request $request)
+    {
+        try {
+            $this->liquidacionesService->agregarDineroViaje($request->all(), Auth::user());
 
-            $prestamosVigentes = Prestamo::where('id_operador', $request->_IdOperador)->where('saldo_actual','>',0)->get();
-            if($request->totalPagoPrestamo > $prestamosVigentes->sum('saldo_actual') ){
-                return response()->json(["Titulo" => "Acción rechazada","Mensaje" => "No se puede aplicar porque el saldo del operador es menor a la cantidad que intenta cobrar","TMensaje" => "warning"]);
-            }
+            return response()->json([
+                "Titulo" => "Correcto",
+                "Mensaje" => "Datos guardados con exito",
+                "TMensaje" => "success"
+            ]);
+        } catch (SaldoInsuficienteException $e) {
+            return response()->json([
+                "TMensaje" => "error",
+                "Titulo" => "Saldo bancos",
+                "Mensaje" => $e->getMessage(),
+                'success' => false,
+            ]);
+        } catch (\Throwable $t) {
+            $uniqid = uniqid();
+            Log::channel('daily')->info("Codigo: $uniqid, Error: LiquidacionesController/agregarDineroViaje " . $t->getMessage());
 
-            $bancos = Bancos::where('id' ,'=',$request->bancoId)->first();
-            $saldoActual = $bancos->saldo;
-            $totalPagar = $request->totalMontoPago - $request->totalPagoPrestamo;
-
-            if($totalPagar> $saldoActual){
-                return response()->json(["Titulo" => "Saldo insuficiente","Mensaje" => "No se puede aplicar el pago en la cuenta seleccionada","TMensaje" => "warning"]);
-            }
-
-            $contenedores = collect($request->pagoContenedores);
-
-            $liquidacion = new Liquidaciones;
-            $liquidacion->id_operador = $request->_IdOperador;
-            $liquidacion->id_banco = $request->bancoId;
-            $liquidacion->fecha = Carbon::now()->format('Y-m-d');
-            $liquidacion->viajes_realizados = $contenedores->count();
-            $liquidacion->sueldo_operador = $contenedores->sum('SueldoViaje');
-            $liquidacion->dinero_viaje = $contenedores->sum('DineroViaje');
-            $liquidacion->dinero_justificado = $contenedores->sum('GastosJustificados');
-            $liquidacion->pago_prestamos = $request->totalPagoPrestamo;
-            $liquidacion->total_pago = ($request->totalPagoPrestamo > 0 ) ? $contenedores->sum('MontoPago') - $request->totalPagoPrestamo : $contenedores->sum('MontoPago');
-            $liquidacion->save();
-
-            //Registrar abonos por orden de prestamo. Se abona la mayor cantidad posible al prestamo
-            $pagoPrestamos = $request->totalPagoPrestamo;
-            foreach($prestamosVigentes as $p){
-                if($pagoPrestamos > 0){
-                    $prestamo = Prestamo::where('id',$p->id)->first();
-                    $prestamo->saldo_actual = ($pagoPrestamos > $p->saldo_actual) ? 0 : $p->saldo_actual - $pagoPrestamos;
-                    $prestamo->save();
-
-                    $detalle = [
-                        'id_liquidacion' => $liquidacion->id,
-                        'id_prestamo' => $p->id,
-                        'saldo_anterior' => $p->saldo_actual,
-                        'monto_pago' => ($pagoPrestamos > $p->saldo_actual) ? $p->saldo_actual : $pagoPrestamos
-                    ];
-
-                    PagoPrestamo::create($detalle);
-
-                    $pagoPrestamos = ($pagoPrestamos > $p->saldo_actual) ? $pagoPrestamos - $p->saldo_actual : 0;
-                }
-            }
-
-            $contenedores->map(function($contenedor) use ($liquidacion){
-                $cont = [
-                        'id_liquidacion' => $liquidacion->id,
-                        'id_contenedor' => $contenedor['IdContenedor'] ,
-                        'sueldo_operador' => $contenedor['SueldoViaje'] ,
-                        'dinero_viaje' => $contenedor['DineroViaje'] ?? 0,
-                        'dinero_justificado' => $contenedor['GastosJustificados'] ,
-                        'total_pagado' => $contenedor['MontoPago'] ,
-                        ];
-                LiquidacionContenedor::insert($cont);
-            });
-
-            foreach($contenedores as $c){
-                $asignacion = Asignaciones::where('id', '=', $c['IdAsignacion'])->first();
-                $saldoContenedor = $asignacion->restante_pago_operador;
-                $asignacion->restante_pago_operador = $saldoContenedor - $c['MontoPago'];
-                $asignacion->fecha_pago_operador = date('Y-m-d');
-
-                if(($saldoContenedor - $c['MontoPago']) <= 0){
-                    $asignacion->estatus_pagado = 'Pagado';
-                }
-                $asignacion->update();
-
-                $cotizacion = DocumCotizacion::where('id', '=', $asignacion->id_contenedor)->first();
-    
-                
-
-                $contenedoresAbonos[] = [
-                    'num_contenedor' => $cotizacion->num_contenedor,
-                    'abono' => $c['MontoPago']
-                ];
-                $contenedoresAbonosJson = json_encode($contenedoresAbonos);
-
-            }
-
-            $banco = new BancoDineroOpe;
-            $banco->id_operador = $request->_IdOperador;
-            
-            $banco->monto1 = $contenedores->sum('MontoPago');;
-            $banco->metodo_pago1 = 'Transferencia';
-            $banco->descripcion_gasto = 'Pago operador';
-            $banco->id_banco1 = $request->bancoId;
-            $banco->contenedores = $contenedoresAbonosJson;
-        
-            $banco->tipo = 'Salida';
-            $banco->fecha_pago = date('Y-m-d');
-            $banco->save();
-
-            Bancos::where('id' ,'=',$request->bancoId)->update(["saldo" => DB::raw("saldo - ". $request->totalMontoPago)]);
-            DB::commit();
-
-            return response()->json(["Titulo" => "Pago aplicado","Mensaje" => "Se aplicó el pago correctamente al operador","TMensaje" => "success"]);
-        }catch(\Throwable $t){
-            DB::rollback();
-            Log::channel('daily')->info('LiquidacionesController->aplicarPago:'.$t->getMessage());
-            return response()->json(["Titulo" => "Pago NO aplicado","Mensaje" => "Ocurrio un error al aplicar el pago: ".$t->getMessage(),"TMensaje" => "error"]);
-
+            return response()->json([
+                "Titulo" => "Ha ocurrido un problema",
+                "Mensaje" => "Codigo error: $uniqid. Mensaje: " . $t->getMessage(),
+                "TMensaje" => "error"
+            ]);
         }
     }
 
-    public function comprobantePago(Request $r){
-        $liquidacion = Liquidaciones::where('id',$r->IdOperacion)->first();
-        $user = Auth::User();
+    public function getViaticosGuardados(Request $request)
+    {
+        try {
+            $idContenedores = $request->get('id_contenedores');
+            if (!$idContenedores && $request->filled('id_contenedor')) {
+                $idContenedores = [$request->get('id_contenedor')];
+            }
 
-        $idViajes = $liquidacion->viajes->pluck('id_contenedor');
-        $viaticos = ViaticosOperador::whereIn('id_cotizacion',$idViajes)->get();
+            $resultado = $this->liquidacionesService->getViaticosGuardados(
+                $idContenedores ? (array) $idContenedores : null,
+                $request->get('numContenedor'),
+                (int) Auth::user()->id_empresa
+            );
 
-        $dineroViaje = DineroContenedor::whereIn('id_contenedor',$idViajes)->orderBy('id_contenedor')->get();
+            return response()->json([
+                'success' => true,
+                'data' => $resultado
+            ]);
+        } catch (\Throwable $t) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Error al obtener viáticos: ' . $t->getMessage()
+            ], 500);
+        }
+    }
 
-        $pdf = PDF::loadView('liquidaciones.pdf', compact('liquidacion','user','viaticos','dineroViaje'));
+    public function getDinerosViaje(Request $request)
+    {
+        try {
+            $idContenedores = $request->get('id_contenedores');
+            if (!$idContenedores && $request->filled('id_contenedor')) {
+                $idContenedores = [$request->get('id_contenedor')];
+            }
+
+            $resultado = $this->liquidacionesService->getDinerosViaje(
+                $idContenedores ? (array) $idContenedores : null,
+                $request->get('numContenedor'),
+                (int) Auth::user()->id_empresa
+            );
+
+            return response()->json([
+                'success' => true,
+                'data' => $resultado
+            ]);
+        } catch (\Throwable $t) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Error al obtener dinero de viaje: ' . $t->getMessage()
+            ], 500);
+        }
+    }
+
+    public function eliminarDineroViaje(Request $request)
+    {
+        try {
+            $idDinero = (int) $request->get('id_dinero_contenedor');
+            $res = $this->liquidacionesService->eliminarDineroViaje($idDinero, Auth::user());
+
+            return response()->json([
+                'success' => true,
+                'Titulo' => $res['Titulo'] ?? 'Cancelación exitosa',
+                'Mensaje' => $res['Mensaje'] ?? 'Dinero cancelado correctamente',
+                'TMensaje' => 'success'
+            ]);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'Titulo' => 'Operación no permitida',
+                'Mensaje' => $e->getMessage(),
+                'TMensaje' => 'warning'
+            ], 422);
+        } catch (\Throwable $t) {
+            Log::channel('daily')->error('Error en eliminarDineroViaje: ' . $t->getMessage());
+
+            return response()->json([
+                'success' => false,
+                'Titulo' => 'Error al cancelar',
+                'Mensaje' => 'Ocurrió un error al procesar la cancelación: ' . $t->getMessage(),
+                'TMensaje' => 'error'
+            ], 500);
+        }
+    }
+
+    public function eliminarViatico(Request $request)
+    {
+        try {
+            $idViatico = (int) $request->get('idviatico');
+            $montoViatico = $this->liquidacionesService->eliminarViatico($idViatico, Auth::user());
+
+            return response()->json([
+                'success' => true,
+                'Titulo' => 'Viático eliminado',
+                'Mensaje' => 'El viático por $' . number_format($montoViatico, 2) . ' fue eliminado y el saldo del operador recalculado correctamente.',
+                'TMensaje' => 'success'
+            ]);
+        } catch (\Throwable $t) {
+            Log::channel('daily')->error('Error en eliminarViatico: ' . $t->getMessage());
+
+            return response()->json([
+                'success' => false,
+                'Titulo' => 'Error al eliminar viático',
+                'Mensaje' => 'Ocurrió un error: ' . $t->getMessage(),
+                'TMensaje' => 'error'
+            ], 500);
+        }
+    }
+
+    public function aplicarPago(AplicarLiquidacionRequest $request)
+    {
+        try {
+            $idLiquidacion = $this->liquidacionesService->aplicarLiquidacion($request->validated(), Auth::user());
+
+            return response()->json([
+                "Titulo" => "Pago aplicado",
+                "Mensaje" => "Se aplicó el pago correctamente al operador",
+                "TMensaje" => "success",
+                "IdLiquidacion" => $idLiquidacion
+            ]);
+        } catch (\DomainException $e) {
+            return response()->json([
+                "Titulo" => "Acción rechazada",
+                "Mensaje" => $e->getMessage(),
+                "TMensaje" => "warning"
+            ]);
+        } catch (SaldoInsuficienteException $e) {
+            return response()->json([
+                "TMensaje" => "error",
+                "Titulo" => "Saldo bancos",
+                "Mensaje" => $e->getMessage(),
+                'success' => false,
+            ]);
+        } catch (\Throwable $t) {
+            Log::channel('daily')->info('LiquidacionesController->aplicarPago: ' . $t->getMessage());
+
+            return response()->json([
+                "Titulo" => "Pago NO aplicado",
+                "Mensaje" => "Ocurrio un error al aplicar el pago: " . $t->getMessage(),
+                "TMensaje" => "error"
+            ]);
+        }
+    }
+
+    public function comprobantePago(Request $r)
+    {
+        $datos = $this->liquidacionesService->getDatosComprobantePago((int) $r->IdOperacion, Auth::user());
+
+        $pdf = Pdf::loadView('liquidaciones.pdf', $datos);
         return $pdf->stream('utilidades_rpt.pdf');
     }
 
-   public function historialPagos(){
-    
-    return view('liquidaciones.historial');
-   }
+    public function historialPagos()
+    {
+        $equipos = $this->equipoService->getTractocamiones();
 
-   public function historialPagosData(Request $r){
-    $idOperadores = Operador::where('id_empresa',Auth::User()->id_empresa)->get()->pluck('id');
-    $fechaI = $r->startDate;
-    $fechaF = $r->endDate;
+        return view('liquidaciones.historial', compact('equipos'));
+    }
 
-    $historial = Liquidaciones::whereIn('id_operador',$idOperadores)->whereBetween('fecha',[$fechaI, $fechaF])->get();
+    public function historialPagosData(Request $r)
+    {
+        $data = $this->liquidacionesService->getHistorialPagosData($r->all(), (int) Auth::user()->id_empresa);
 
-    $mapHistory = $historial->map(function($h){
-        return
-        [
-            "IdPago" => $h->id,
-            "IdOperador" => $h->id_operador,
-            "IdBanco" => $h->id_banco,
-            "Operador" => $h->operadores->nombre ,
-            "Fecha" => $h->fecha,
-            "ViajesRealizados" => $h->viajes_realizados,
-            "SueldoOperador" => $h->sueldo_operador,
-            "DineroViaje" => $h->dinero_viaje,
-            "DineroJustificado" => $h->dinero_justificado,
-            "TotalPagado" => $h->total_pago
-        ];
-    });
+        return response()->json(["TMensaje" => "success", "data" => $data]);
+    }
 
-    return response()->json(["TMensaje" => "success", "data" => $mapHistory]);
+    public function vistaPrevia(Request $request)
+    {
+        $viajes = Asignaciones::with([
+            'Contenedor.Cotizacion',
+            'Prestamos',
+            'Justificaciones'
+        ])
+        ->whereIn('id', $request->viajes ?? [])
+        ->get();
 
-   }
+        $totalViajes = $viajes->sum('monto_viaje');
+        $totalPrestamos = $viajes->flatMap->Prestamos->sum('monto');
+        $totalJustificaciones = $viajes->flatMap->Justificaciones->sum('monto');
+
+        return view('liquidaciones.vista-previa', compact(
+            'viajes',
+            'totalViajes',
+            'totalPrestamos',
+            'totalJustificaciones'
+        ));
+    }
+
+    public function vistaPrevialiqu(Request $r)
+    {
+        $data = $this->liquidacionesService->getVistaPreviaLiqu($r->viajes ?? [], (int) $r->operador_id);
+
+        return response()->json($data);
+    }
+
+    public function update($id)
+    {
+        return redirect()->route('index.liquidacion');
+    }
+
+    public function update_varios(Request $request)
+    {
+        return redirect()->route('index.liquidacion');
+    }
+
+    public function deleteHistorialPago($id)
+    {
+        try {
+            $this->liquidacionesService->deleteHistorialPago((int) $id);
+
+            return response()->json([
+                "TMensaje" => "success",
+                "Titulo" => "Liquidaciones",
+                "Mensaje" => "Liquidación eliminada correctamente"
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                "TMensaje" => "error",
+                "Titulo" => "Error",
+                "Mensaje" => $e->getMessage()
+            ]);
+        }
+    }
 }
