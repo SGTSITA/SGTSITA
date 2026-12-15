@@ -57,15 +57,14 @@ function buildHandsOntableLocal() {
         { data: 6, type: 'numeric', width: 150 }, // TAMAÑO
         { data: 7, type: 'numeric', width: 150 }, // PESO
 
-        // OMITIDAS 8,9,10,11
+        // Índices consecutivos 0..14 alineados 1:1 con getData() y CotizacionesService::storeMultipleLocal
+        { data: 8, type: 'date', dateFormat: 'YYYY-MM-DD', correctFormat: true, width: 155 },
+        { data: 9, type: 'date', dateFormat: 'YYYY-MM-DD', correctFormat: true, width: 140 },
 
-        { data: 12, type: 'date', dateFormat: 'YYYY-MM-DD', correctFormat: true, width: 155 },
-        { data: 13, type: 'date', dateFormat: 'YYYY-MM-DD', correctFormat: true, width: 140 },
-
-        { data: 14, width: 130 }, // BLOQUE
+        { data: 10, width: 130 }, // BLOQUE
 
         {
-            data: 15,
+            data: 11,
             type: 'time',
             timeFormat: 'HH:mm:ss',
             correctFormat: true,
@@ -73,15 +72,15 @@ function buildHandsOntableLocal() {
         },
 
         {
-            data: 16,
+            data: 12,
             type: 'time',
             timeFormat: 'HH:mm:ss',
             correctFormat: true,
             width: 100,
         },
 
-        { data: 17, width: 200 }, // DIRECCIÓN
-        { data: 18, readOnly: true }, // ID
+        { data: 13, width: 200 }, // DIRECCIÓN
+        { data: 14, readOnly: true }, // ID
     ];
 
     let headers = [
@@ -112,8 +111,8 @@ function buildHandsOntableLocal() {
         fixetcolimns = 2;
     }
 
-    // Se quitan las columnas 8–11 porque NO EXISTEN aquí
-    columnasOcultas.push(18);
+    // Ocultar columna visual ID (índice 14 de 0..14)
+    columnasOcultas.push(14);
 
     var config = {
         data: dataLocal,
@@ -149,6 +148,17 @@ function buildHandsOntableLocal() {
                     Swal.fire('Campo faltante', `Falta ${campo.label} en la fila ${i + 1}`, 'warning');
                     return false;
                 }
+                if (campo.field === 'pesoContenedor' && val !== null && val !== '') {
+                    const pesoNum = parseFloat(val);
+                    if (isNaN(pesoNum) || pesoNum <= 0 || pesoNum > 60) {
+                        Swal.fire(
+                            'Peso inválido',
+                            `El Peso del Contenedor en la fila ${i + 1} (${val}) no es válido. Debe expresarse en toneladas (mayor a 0 y máximo 60 toneladas).`,
+                            'warning'
+                        );
+                        return false;
+                    }
+                }
             }
 
             filasValidas.push(r);
@@ -169,18 +179,49 @@ function buildHandsOntableLocal() {
         var uuid = localStorage.getItem('uuid');
         var permiso_proveedor = canElegirProveedor ? 1 : 0;
         var origen_captura = document.getElementById('origen_captura').value;
+        var btn = document.querySelector('#btnSolicitar');
 
-        $.post(
-            '/viajes/solicitud/multiple-local',
-            { _token, contenedores, uuid, permiso_proveedor, origen_captura },
-            function (response) {
-                Swal.fire(response.Titulo, response.Mensaje, response.TMensaje).then(() => {
-                    if (response.TMensaje === 'success' || response.TMensaje === 'ok') {
+        $.ajax({
+            url: "/viajes/solicitud/multiple-local",
+            type: "POST",
+            data: { _token, contenedores, uuid, permiso_proveedor, origen_captura },
+            beforeSend: function () {
+                if (btn) {
+                    btn.setAttribute('disabled', 'true');
+                    btn.innerHTML = 'Procesando... <span class="spinner-border spinner-border-sm align-middle ms-2"></span>';
+                }
+            },
+            success: function (response) {
+                Swal.fire(
+                    response.Titulo,
+                    response.Mensaje,
+                    response.TMensaje,
+                ).then(() => {
+                    if (
+                        response.TMensaje === "success" ||
+                        response.TMensaje === "ok"
+                    ) {
                         location.reload();
+                    } else {
+                        if (btn) {
+                            btn.removeAttribute('disabled');
+                            btn.innerHTML = 'Solicitar viajes';
+                        }
                     }
                 });
             },
-        );
+            error: function () {
+                if (btn) {
+                    btn.removeAttribute('disabled');
+                    btn.innerHTML = 'Solicitar viajes';
+                }
+                Swal.fire(
+                    "Error",
+                    "Ocurrió un error al procesar la solicitud. Por favor intente nuevamente.",
+                    "error"
+                );
+            }
+        });
     }
 
     return {

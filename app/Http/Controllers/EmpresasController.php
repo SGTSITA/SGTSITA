@@ -15,6 +15,18 @@ use Illuminate\Support\Facades\Hash;
 
 class EmpresasController extends Controller
 {
+    public function __construct()
+    {
+        $this->middleware(function ($request, $next) {
+            $user = auth()->user();
+            if (!$user || ((int) $user->es_admin !== 1 && !$user->can('empresas-list'))) {
+                abort(403, 'No autorizado para gestionar empresas.');
+            }
+
+            return $next($request);
+        });
+    }
+
     public function index()
     {
         $empresas = Empresas::where('id', '=', auth()->user()->Empresa->id)->orderBy('created_at', 'desc')->get();

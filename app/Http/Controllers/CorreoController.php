@@ -6,6 +6,18 @@ use App\Models\Correo;
 
 class CorreoController extends Controller
 {
+    public function __construct()
+    {
+        $this->middleware(function ($request, $next) {
+            $user = auth()->user();
+            if (!$user || ((int) $user->es_admin !== 1 && !$user->can('roles-permisos-users') && !$user->can('configuracion-list'))) {
+                abort(403, 'No autorizado para gestionar configuración de correos.');
+            }
+
+            return $next($request);
+        });
+    }
+
     // Muestra la vista principal con el cliente si aplica
     public function index()
     {

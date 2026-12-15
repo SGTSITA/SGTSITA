@@ -35,7 +35,7 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
                 <div class="modal-body">
-                    <form id="formGps">
+                    <form id="formGps" enctype="multipart/form-data">
                         @csrf
                         <input type="hidden" id="gps_id" name="id" />
                         <div class="mb-3">
@@ -63,6 +63,14 @@
                             <label for="contacto" class="form-label">Contacto</label>
                             <input type="text" class="form-control" id="contacto" name="contacto" />
                         </div>
+                        <div class="mb-3">
+                            <label for="icono" class="form-label">Logo del Proveedor</label>
+                            <input type="file" class="form-control" id="icono" name="icono" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif" />
+                            <small class="text-muted">Se guarda en <code>public/assets/icons</code> (PNG, JPG, WEBP o SVG, máx. 2 MB).</small>
+                            <div id="previewIconoWrapper" class="mt-2 d-none">
+                                <img id="previewIcono" src="" alt="Vista previa logo" class="img-thumbnail" style="max-height: 56px; object-fit: contain;" />
+                            </div>
+                        </div>
                         <div class="text-end">
                             <button type="submit" class="btn btn-success">Guardar</button>
                             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
@@ -75,5 +83,5 @@
 
     {{-- AG Grid y JS --}}
     <script src="https://cdn.jsdelivr.net/npm/ag-grid-community/dist/ag-grid-community.min.js"></script>
-    <script src="{{ asset('js/sgt/gps/gps_list.js') }}"></script>
+    <script src="{{ asset('js/sgt/gps/gps_list.js') }}?v={{ filemtime(public_path('js/sgt/gps/gps_list.js')) }}"></script>
 @endsection

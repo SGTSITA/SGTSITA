@@ -35,17 +35,9 @@ async function initBoard(fromDate, toDate) {
             }
         },
         success: (resp) => {
-            dp.resources = resp.boardCentros;
-
-            //Horizonte
-            /*dp.separators = [
-                {color: "red", location: info.Horizonte}
-            ];*/
-            //Mostrar los eventos planificados previamente
-
+            dp.events.list = [];
             allEvents = resp.extractor;
-            //TarifasHilos = resp.TarifasHilo;
-            //festivos = resp.festivos;
+            const countsByResource = {};
             let scrollToDate = null;
             if (resp.scrollDate) {
                 scrollToDate = new DayPilot.Date(resp.scrollDate);
@@ -55,6 +47,9 @@ async function initBoard(fromDate, toDate) {
                     if (i.fecha_inicio !== null && i.fecha_fin !== null) {
                         let start = new DayPilot.Date(i.fecha_inicio);
                         let end = new DayPilot.Date(i.fecha_fin);
+                        const resourceId = parseInt(i.id_cliente, 10);
+
+                        countsByResource[resourceId] = (countsByResource[resourceId] || 0) + 1;
 
                         scrollToDate = scrollToDate ?? start;
 
@@ -62,7 +57,7 @@ async function initBoard(fromDate, toDate) {
                             start: start,
                             end: end, // end exclusivo
                             id: i.id_contenedor,
-                            resource: parseInt(i.id_cliente),
+                            resource: resourceId,
                             text: i.num_contenedor,
                             bubbleHtml: i.num_contenedor,
                             barColor: barColor(
@@ -82,6 +77,30 @@ async function initBoard(fromDate, toDate) {
                     }
                 });
             }
+
+            const enrichResource = (nodo) => {
+                if (Array.isArray(nodo.children)) {
+                    const children = nodo.children.map(enrichResource);
+                    const totalChildren = children.reduce(
+                        (acc, child) => acc + Number(child.containerCount || 0),
+                        0,
+                    );
+                    return Object.assign({}, nodo, {
+                        children: children,
+                        containerCount: totalChildren,
+                        isGroupNode: true,
+                    });
+                }
+
+                const resId = parseInt(nodo.id, 10);
+                const count = countsByResource[resId] || 0;
+                return Object.assign({}, nodo, {
+                    containerCount: count,
+                    isGroupNode: false,
+                });
+            };
+
+            dp.resources = (resp.boardCentros || []).map(enrichResource);
 
             if (scrollToDate) {
                 dp.startDate = scrollToDate.addDays(-2);
@@ -114,6 +133,7 @@ var dp = new DayPilot.Scheduler("dp");
 
 dp.startDate = $("#daterange").attr("data-start");
 dp.days = 365;
+dp.rowHeaderWidth = 240;
 dp.cellWidth = 185;
 dp.rowMarginBottom = 10;
 dp.rowMarginTop = 10;
@@ -123,6 +143,36 @@ dp.timeHeaders = [
     { groupBy: "Month", format: "MMMM yyyy" },
     { groupBy: "Day", format: "d" },
 ];
+
+dp.onBeforeResHeaderRender = function (args) {
+    const resData =
+        args.resource && args.resource.data
+            ? args.resource.data
+            : args.resource || {};
+    const count = Number(resData.containerCount || 0);
+    const rawName = String(resData.name || "");
+    const safeName = rawName
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+    const badgeBg = count > 0 ? "#e2e8f0" : "#f1f5f9";
+    const badgeColor = count > 0 ? "#1e293b" : "#64748b";
+    const badgeBorder = count > 0 ? "#cbd5e1" : "#e2e8f0";
+    const isGroup = Boolean(resData.isGroupNode || Array.isArray(resData.children));
+    const badgeText = isGroup ? `${count} cont.` : `${count}`;
+    const labelTooltip = isGroup
+        ? `${rawName} — ${count} ${count === 1 ? "contenedor" : "contenedores"} en el calendario`
+        : `${rawName} — ${count} ${count === 1 ? "contenedor planeado" : "contenedores planeados"}`;
+
+    args.resource.html = `
+        <div title="${labelTooltip.replace(/"/g, "&quot;")}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;padding:0 6px;">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:${isGroup ? "600" : "500"};color:#334155;">${safeName}</span>
+            <span style="flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;min-width:22px;padding:0 6px;border-radius:999px;font-size:11px;font-weight:700;background:${badgeBg};color:${badgeColor};border:1px solid ${badgeBorder};">${badgeText}</span>
+        </div>
+    `;
+};
 
 dp.crosshairType = "Full";
 dp.allowEventOverlap = true;
@@ -285,6 +335,7 @@ function getInfoViaje(startDate, endDate, numContenedor_, idContendor) {
     numContenedor.textContent = numContenedor_;
 
     let nombreProveedor = document.querySelector("#nombreProveedor");
+    let nombreTransportista = document.querySelector("#nombreTransportista");
     let contactoEntrega = document.querySelector("#ContactoEntrega");
     let nombreOperador = document.querySelector("#nombreOperador");
     let telefonoOperador = document.querySelector("#telefonoOperador");
@@ -318,10 +369,11 @@ function getInfoViaje(startDate, endDate, numContenedor_, idContendor) {
                 .querySelectorAll(".documentos")
                 .forEach((d) => (d.innerHTML = "--"));
 
-            nombreProveedor.textContent = "--";
-            contactoEntrega.textContent = "--";
-            nombreOperador.textContent = "--";
-            telefonoOperador.textContent = "--";
+            if (nombreProveedor) nombreProveedor.textContent = "--";
+            if (nombreTransportista) nombreTransportista.textContent = "--";
+            if (contactoEntrega) contactoEntrega.textContent = "--";
+            if (nombreOperador) nombreOperador.textContent = "--";
+            if (telefonoOperador) telefonoOperador.textContent = "--";
 
             origen.textContent = "--";
             destino.textContent = "--";
@@ -342,17 +394,40 @@ function getInfoViaje(startDate, endDate, numContenedor_, idContendor) {
             fechaEntrega.textContent = formatFecha(
                 response.documentos.fecha_fin,
             );
-            nombreProveedor.textContent = response.documentos.Empresa;
-            contactoEntrega.textContent =
-                response.documentos.cp_contacto_entrega ?? "--";
-            nombreTransportista.textContent =
-                response.documentos.transportista_nombre ??
-                response.documentos.Empresa ??
-                "--";
-            nombreOperador.textContent = response.documentos.operador ?? "--";
+            if (nombreProveedor) {
+                nombreProveedor.textContent =
+                    response.documentos?.id_proveedor
+                        ? (response.documentos?.nombre_proveedor ?? "--")
+                        : (response.documentos?.Empresa ?? "Transporte Propio");
+            }
+            if (contactoEntrega) {
+                contactoEntrega.textContent =
+                    response.documentos?.cp_contacto_entrega ??
+                    response.cotizacion?.cp_contacto_entrega ??
+                    "--";
+            }
+            if (nombreTransportista) {
+                nombreTransportista.textContent =
+                    response.documentos?.transportista_nombre ??
+                    response.documentos?.nombre_proveedor ??
+                    response.documentos?.Empresa ??
+                    response.documentos?.nombre_empresa_asignacion ??
+                    "--";
+            }
+            if (nombreOperador) {
+                nombreOperador.textContent =
+                    response.documentos?.operador ??
+                    response.documentos?.nombre_operador ??
+                    response.nombre ??
+                    "--";
+            }
 
-            telefonoOperador.textContent =
-                response.documentos.beneficiario_telefono ?? "--";
+            if (telefonoOperador) {
+                telefonoOperador.textContent =
+                    response.documentos?.beneficiario_telefono ??
+                    response.documentos?.telefono_operador ??
+                    "--";
+            }
 
             origen.textContent = response.cotizacion.origen;
             destino.textContent = response.cotizacion.destino;
@@ -368,6 +443,42 @@ function getInfoViaje(startDate, endDate, numContenedor_, idContendor) {
             id_equipo_chasis.textContent =
                 response.documentos.id_equipo_chasis ?? "NA";
             imei_chasis.textContent = response.documentos.imei_chasis ?? "NA";
+
+            const rowDieselPrecarga = document.getElementById("info_diesel_reasignado_row");
+            const textoDieselPrecarga = document.getElementById("info_diesel_reasignado_texto");
+            const listaHistorialDiesel = document.getElementById("info_diesel_historial_list");
+
+            if (rowDieselPrecarga && textoDieselPrecarga) {
+                if (response.diesel_precarga) {
+                    const origen = response.diesel_precarga.origen_contenedor_num || response.diesel_precarga.origen_contenedor || 'Viaje previo';
+                    textoDieselPrecarga.innerHTML = `Precarga Diésel: <b>${origen}</b> (${response.diesel_precarga.monto_formateado})`;
+                    
+                    if (listaHistorialDiesel) {
+                        listaHistorialDiesel.innerHTML = "";
+                        const historial = Array.isArray(response.diesel_precarga.historial) ? response.diesel_precarga.historial : [];
+                        if (historial.length > 0) {
+                            historial.forEach((h, idx) => {
+                                const li = document.createElement("li");
+                                li.className = "py-1 border-bottom";
+                                const isTanque = h.accion === "deshecho_a_tanque" || h.accion === "cancelado_y_precargado";
+                                const badgeClass = isTanque ? "bg-warning text-dark" : "bg-success text-white";
+                                const accionTexto = isTanque ? "Deshecho a tanque" : "Aplicado a viaje";
+                                li.innerHTML = `<span class="badge bg-secondary me-1" style="font-size: 10px;">${idx + 1}</span>
+                                    <strong class="text-primary">${h.contenedor || 'S/N'}</strong>
+                                    <span class="text-muted ms-1">(${h.fecha || 'Fecha N/D'})</span>
+                                    <span class="badge ${badgeClass} ms-1" style="font-size: 9px;">${accionTexto}</span>`;
+                                listaHistorialDiesel.appendChild(li);
+                            });
+                        } else {
+                            listaHistorialDiesel.innerHTML = `<li class="text-muted">Origen inicial: <b>${origen}</b></li>`;
+                        }
+                    }
+
+                    rowDieselPrecarga.classList.remove("d-none");
+                } else {
+                    rowDieselPrecarga.classList.add("d-none");
+                }
+            }
             let tipoS = "Cliente->Rastreo Board";
             // btnRastreo.addEventListener( se acumula el listener y se abren varias pestañas, se cambia por onclick
             //     "click",
@@ -389,36 +500,53 @@ function getInfoViaje(startDate, endDate, numContenedor_, idContendor) {
                 "doda",
             ];
 
-            let documentos = response.documents;
-            let docs = Object.keys(documentos);
+            let documentos = response.documents || {};
+            let documentosResumen = response.documentos || {};
+            let cotizacionInfo = response.cotizacion || {};
             let allDocumentsCompleted = true;
             let documentosRequeridosFinal = [...documentosRequeridos];
 
-            if (documentos["cima"] == 1) {
+            const esCima =
+                Number(documentos["cima"] ?? documentosResumen["cima"] ?? 0) === 1;
+            if (esCima) {
+                $("#cima-label").removeClass("d-none");
                 documentosRequeridosFinal = documentosRequeridosFinal.filter(
                     (doc) => doc !== "doc_eir",
                 );
+            } else {
+                $("#cima-label").addClass("d-none");
             }
 
-            docs.forEach((doc) => {
+            documentosRequeridos.forEach((doc) => {
                 let documento = document.querySelector("#" + doc);
-                let valorDoc = documentos[doc];
+                let valorDoc = documentos[doc] ?? documentosResumen[doc] ?? null;
+
+                if (
+                    !valorDoc &&
+                    (doc === "carta_porte" || doc === "carta_porte_xml")
+                ) {
+                    valorDoc = cotizacionInfo[doc] ?? null;
+                }
+                if (!valorDoc && doc === "boleta_vacio") {
+                    valorDoc = cotizacionInfo["img_boleta"] ?? null;
+                }
+
+                const tieneDocumento =
+                    valorDoc !== null &&
+                    valorDoc !== undefined &&
+                    valorDoc !== false &&
+                    valorDoc !== 0 &&
+                    String(valorDoc).trim() !== "" &&
+                    String(valorDoc).trim().toLowerCase() !== "no";
 
                 if (documento) {
-                    documento.innerHTML =
-                        valorDoc != false && valorDoc != null
-                            ? `<i class="fas fa-circle-check text-success fa-lg"></i>`
-                            : `<i class="fas fa-circle-xmark text-secondary fa-lg"></i>`;
+                    documento.innerHTML = tieneDocumento
+                        ? `<i class="fas fa-circle-check text-success fa-lg"></i>`
+                        : `<i class="fas fa-circle-xmark text-secondary fa-lg"></i>`;
                 }
 
-                if (doc === "cima" && valorDoc == 1) {
-                    $("#cima-label").removeClass("d-none");
-                }
-
-                if (documentosRequeridosFinal.includes(doc)) {
-                    if (!valorDoc || valorDoc == 0) {
-                        allDocumentsCompleted = false;
-                    }
+                if (documentosRequeridosFinal.includes(doc) && !tieneDocumento) {
+                    allDocumentsCompleted = false;
                 }
             });
 

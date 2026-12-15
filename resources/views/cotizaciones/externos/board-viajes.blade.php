@@ -3,7 +3,29 @@
 @section('WorkSpace')
     @csrf
     <style>
-        <style>
+        /* Overlay de carga oculto por defecto */
+        #loading-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.45);
+            z-index: 9999;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #loading-overlay .loading-content {
+            background: #ffffff;
+            padding: 18px 26px;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+            font-weight: 600;
+            color: #1e293b;
+        }
 
         /* Estilo general del modal */
         #viajeModal .modal-content {
@@ -208,7 +230,7 @@
             </div>
         </div>
     </div>
-    <div id="loading-overlay">
+    <div id="loading-overlay" style="display: none;">
         <div class="loading-content">
             <div class="sk-circle">
                 <div class="sk-circle1 sk-child"></div>

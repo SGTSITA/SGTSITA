@@ -2,16 +2,26 @@
 
 namespace App\Http\Controllers;
 
+use App\Exports\AuditoriaLogsExport;
 use App\Models\ActivityLog;
 use App\Models\Empresas;
 use Illuminate\Support\Facades\Auth;
 use App\Services\AuditoriaCifrado;
+use App\Services\AuditoriaConsultaService;
+use App\Services\AuditoriaModelMapperService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Http\Request;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Maatwebsite\Excel\Facades\Excel;
 
 class AuditoriaController extends Controller
 {
+    public function __construct(
+        protected AuditoriaModelMapperService $mapperService,
+        protected AuditoriaConsultaService $consultaService
+    ) {
+    }
+
     public function index()
     {
         // Log::info('Auditoria@index - inicio');
@@ -36,12 +46,13 @@ class AuditoriaController extends Controller
         //  Log::info('Auditoria@index - usuario es admin, consultando logs');
 
         $empresas = Empresas::all();
+        $modulosAgrupados = $this->mapperService->getModulosAgrupados();
 
         // Log::info('Auditoria@index - logs obtenidos', [
         //     'total' => $logs->count(),
         // ]);
 
-        return view('auditoria.index', compact('empresas'));
+        return view('auditoria.index', compact('empresas', 'modulosAgrupados'));
 
     }
     public function data(Request $request)
@@ -49,26 +60,20 @@ class AuditoriaController extends Controller
         if (!Auth::user()->es_admin) {
             abort(403);
         }
-        $query = ActivityLog::with(['user', 'empresa'])
-        ->orderByDesc('created_at');
 
-        if ($request->filled('fecha_inicio') && $request->filled('fecha_fin')) {
-            $query->whereBetween('created_at', [
-                $request->fecha_inicio . ' 00:00:00',
-                $request->fecha_fin . ' 23:59:59'
-            ]);
+        return $this->consultaService->buscarLogs($request->all());
+    }
+
+    public function exportExcel(Request $request)
+    {
+        if (!Auth::user()->es_admin) {
+            abort(403);
         }
 
-        if ($request->filled('referencia')) {
-            $query->where('referencia', 'like', '%' . $request->referencia . '%');
-        }
+        $filas = $this->consultaService->construirFilasExportacion($request->all());
+        $nombreArchivo = 'auditoria_' . now('America/Mexico_City')->format('Ymd_His') . '.xlsx';
 
-        if ($request->filled('empresa_id')) {
-            $query->where('empresa_id', $request->empresa_id);
-        }
-
-        return $query->get();
-
+        return Excel::download(new AuditoriaLogsExport($filas), $nombreArchivo);
     }
 
     public function show($id)
@@ -82,6 +87,7 @@ class AuditoriaController extends Controller
             'id' => $id,
             'accion' => $log->action,
             'modelo' => $log->model,
+            'modelo_label' => $this->mapperService->getEtiquetaAmigable($log->model),
             'modelo_id' => $log->model_id,
             'usuario' => $log->user?->name ?? 'Sistema',
             'correo' => $log->user?->email ?? '',
@@ -96,6 +102,10 @@ class AuditoriaController extends Controller
 
     public function exportPdf(Request $request, $id)
     {
+        if (!Auth::user()->es_admin) {
+            abort(403, 'No autorizado, solo administradores');
+        }
+
         $log = ActivityLog::with(['user', 'empresa'])->findOrFail($id);
 
         $old = AuditoriaCifrado::safeDecrypt($log->old_values) ?? [];
@@ -124,6 +134,7 @@ class AuditoriaController extends Controller
         $data = [
             'accion' => $log->action,
             'modelo' => $log->model,
+            'modelo_label' => $this->mapperService->getEtiquetaAmigable($log->model),
             'modelo_id' => $log->model_id,
             'usuario' => optional($log->user)->name ?? 'Sistema',
              'correo' => $log->user?->email ?? '',

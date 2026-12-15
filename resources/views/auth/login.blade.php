@@ -77,10 +77,7 @@
                                     </span>
                                 </button>
                             </div>
-                            <div class="text-gray-500 text-center fw-semibold fs-6">
-                                ¿Aún no tiene cuenta?
-                                <a href="/accounts/register" class="link-primary">Registrese</a>
-                            </div>
+                            {{-- Registro público y Google OAuth deshabilitados --}}
                         </form>
                     </div>
                 </div>

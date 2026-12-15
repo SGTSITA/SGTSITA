@@ -77,7 +77,17 @@ return [
     ],
 
     'GPS_SIS_URL' => [
-    'urlbasesoap' => env('GPS_SIS_URL')
+        'urlbasesoap' => env('GPS_SIS_URL_SOAP', env('GPS_SIS_URL')),
+        'url_base'    => env('GPS_NAANIX_URL', 'https://3.90.229.208:8058/MClientesExternosJSPY'),
+        'client_id'   => env('GPS_NAANIX_CLIENT_ID', '937184269'),
+        'timeout'     => env('GPS_NAANIX_TIMEOUT', 10),
+        'verify_ssl'  => env('GPS_NAANIX_VERIFY_SSL', false),
     ],
 
+    'TelcelGps' => [
+        'url_base'     => env('TELCEL_GPS_URL', 'https://apiv2.3dtracking.net'),
+        'timeout'      => env('TELCEL_GPS_TIMEOUT', 15),
+        'verify_ssl'   => env('TELCEL_GPS_VERIFY_SSL', true),
+        'last_minutes' => env('TELCEL_GPS_LAST_MINUTES', 30),
+    ],
 ];
