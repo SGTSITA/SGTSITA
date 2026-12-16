@@ -179,6 +179,13 @@
                             <i class="fa fa-terminal me-1"></i> Logs GPS en Vivo
                         </button>
                     </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link fw-semibold" id="tab-push-btn" data-bs-toggle="tab"
+                            data-bs-target="#tab-push" type="button" role="tab">
+                            <i class="fa fa-bolt me-1"></i> HTTP Push (Global Móvil)
+                            <span class="badge bg-secondary ms-1" id="badgePushEstado">—</span>
+                        </button>
+                    </li>
                 </ul>
             </div>
 
@@ -293,6 +300,283 @@
                             <div class="text-muted">Presiona "Consultar Logs" o selecciona esta pestaña para cargar las últimas líneas GPS.</div>
                         </div>
                     </div>
+
+                    {{-- TAB 4: Configuración y Diagnóstico HTTP Push v1.1 (Global Móvil) --}}
+                    <div class="tab-pane fade" id="tab-push" role="tabpanel">
+                        {{-- KPIs Push --}}
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-3">
+                                <div class="border rounded p-2 h-100 bg-light">
+                                    <div class="text-xs text-muted fw-bold text-uppercase">Estado Receptor Push</div>
+                                    <div class="mt-1">
+                                        <span id="pushKpiEstadoBadge" class="badge bg-secondary">Cargando...</span>
+                                    </div>
+                                    <small class="text-muted d-block mt-1" id="pushKpiUltimoPaquete">Último paquete: —</small>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="border rounded p-2 h-100 bg-light">
+                                    <div class="text-xs text-muted fw-bold text-uppercase">IMEIs Reportando</div>
+                                    <h5 class="mb-0 fw-bold mt-1" id="pushKpiImeis">0</h5>
+                                    <small class="text-success" id="pushKpiImeisFrescos">Frescos (en TTL): 0</small>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="border rounded p-2 h-100 bg-light">
+                                    <div class="text-xs text-muted fw-bold text-uppercase">Paquetes Recibidos (24h)</div>
+                                    <h5 class="mb-0 fw-bold mt-1" id="pushKpiGps24h">0 GPS</h5>
+                                    <small class="text-info" id="pushKpiHb24h">Heartbeat: 0</small>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="border rounded p-2 h-100 bg-light">
+                                    <div class="text-xs text-muted fw-bold text-uppercase">Alarmas / Rechazos (24h)</div>
+                                    <h5 class="mb-0 fw-bold mt-1">
+                                        <span id="pushKpiAlarmas24h" class="text-warning">0</span> /
+                                        <span id="pushKpiRechazos24h" class="text-danger">0</span>
+                                    </h5>
+                                    <small class="text-muted" id="pushKpiQueueDriver">Cola: sync</small>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="row g-3 mb-3">
+                            {{-- Panel de Configuración Push --}}
+                            <div class="col-lg-7">
+                                <div class="card border shadow-none h-100">
+                                    <div class="card-header py-2 d-flex justify-content-between align-items-center bg-light">
+                                        <span class="fw-bold text-sm">
+                                            <i class="fa fa-sliders-h me-1 text-primary"></i>Configuración HTTP Push v1.1
+                                        </span>
+                                        <button type="button" id="btnCopiarFichaPush" class="btn btn-xs btn-outline-dark mb-0">
+                                            <i class="fa fa-clipboard-list me-1"></i> Copiar datos para Global Móvil
+                                        </button>
+                                    </div>
+                                    <div class="card-body py-3">
+                                        <div class="mb-2">
+                                            <label class="form-label text-xs fw-bold mb-1">Endpoint URL (POST — entregar a Global Móvil)</label>
+                                            <div class="input-group input-group-sm">
+                                                <input type="text" id="pushWebhookUrl" class="form-control font-monospace" readonly value="{{ url('/api/webhooks/global-gps/push') }}">
+                                                <button type="button" id="btnCopiarPushUrl" class="btn btn-outline-secondary mb-0">
+                                                    <i class="fa fa-copy"></i> Copiar
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div class="mb-3">
+                                            <label class="form-label text-xs fw-bold mb-1">
+                                                Token Permanente (<span id="pushTokenOrigenLabel" class="text-muted">sin configurar</span>)
+                                            </label>
+                                            <div class="input-group input-group-sm">
+                                                <input type="text" id="pushTokenDisplay" class="form-control font-monospace" readonly placeholder="Sin token configurado — presiona Generar Token">
+                                                <button type="button" id="btnRevelarPushToken" class="btn btn-outline-secondary mb-0" title="Ver u ocultar token">
+                                                    <i class="fa fa-eye"></i>
+                                                </button>
+                                                <button type="button" id="btnCopiarPushToken" class="btn btn-outline-primary mb-0" title="Copiar token">
+                                                    <i class="fa fa-copy"></i>
+                                                </button>
+                                                <button type="button" id="btnRotarPushToken" class="btn btn-warning mb-0" title="Generar nuevo token permanente">
+                                                    <i class="fa fa-key me-1"></i> Generar / Rotar
+                                                </button>
+                                            </div>
+                                            <small class="text-muted text-xs">Se almacena cifrado en BD con <code>Crypt::encryptString</code>. Si rotas el token, compártelo al equipo técnico de Global Móvil.</small>
+                                        </div>
+
+                                        <div class="row g-2 mb-2">
+                                            <div class="col-md-4">
+                                                <div class="form-check form-switch">
+                                                    <input class="form-check-input" type="checkbox" id="pushEnabled">
+                                                    <label class="form-check-label text-xs fw-bold" for="pushEnabled">Activar Push-First</label>
+                                                </div>
+                                            </div>
+                                            <div class="col-md-4">
+                                                <div class="form-check form-switch">
+                                                    <input class="form-check-input" type="checkbox" id="pushFallbackRest" checked>
+                                                    <label class="form-check-label text-xs fw-bold" for="pushFallbackRest">Fallback a REST</label>
+                                                </div>
+                                            </div>
+                                            <div class="col-md-4">
+                                                <div class="form-check form-switch">
+                                                    <input class="form-check-input" type="checkbox" id="pushEnforceIp">
+                                                    <label class="form-check-label text-xs fw-bold" for="pushEnforceIp">IP Whitelist estricta</label>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div class="row g-2 mb-2">
+                                            <div class="col-md-4">
+                                                <label for="pushHeaderName" class="form-label text-xs fw-bold mb-1">Header Auth</label>
+                                                <input type="text" id="pushHeaderName" class="form-control form-control-sm" value="accessToken">
+                                            </div>
+                                            <div class="col-md-4">
+                                                <label for="pushFreshnessTtl" class="form-label text-xs fw-bold mb-1">TTL Frescura (min)</label>
+                                                <input type="number" id="pushFreshnessTtl" class="form-control form-control-sm" min="1" max="1440" value="15">
+                                            </div>
+                                            <div class="col-md-4">
+                                                <label for="pushRetentionDays" class="form-label text-xs fw-bold mb-1">Retención Eventos (días)</label>
+                                                <input type="number" id="pushRetentionDays" class="form-control form-control-sm" min="1" max="90" value="15">
+                                            </div>
+                                        </div>
+
+                                        <div class="row g-2 mb-3">
+                                            <div class="col-md-7">
+                                                <label for="pushAllowedIps" class="form-label text-xs fw-bold mb-1">IPs Permitidas (separadas por coma)</label>
+                                                <input type="text" id="pushAllowedIps" class="form-control form-control-sm font-monospace" value="163.53.170.38, 119.13.102.160">
+                                                <small class="text-muted text-xs">Oficiales v1.1: Test <code>163.53.170.38</code> · Prod <code>119.13.102.160</code></small>
+                                            </div>
+                                            <div class="col-md-5">
+                                                <label class="form-label text-xs fw-bold mb-1 d-block">Tipos de Datos Aceptados</label>
+                                                <div class="d-flex gap-3 mt-1">
+                                                    <div class="form-check">
+                                                        <input class="form-check-input push-dtype-chk" type="checkbox" value="gps" id="pushTypeGps" checked>
+                                                        <label class="form-check-label text-xs" for="pushTypeGps">gps</label>
+                                                    </div>
+                                                    <div class="form-check">
+                                                        <input class="form-check-input push-dtype-chk" type="checkbox" value="heartbeat" id="pushTypeHb" checked>
+                                                        <label class="form-check-label text-xs" for="pushTypeHb">heartbeat</label>
+                                                    </div>
+                                                    <div class="form-check">
+                                                        <input class="form-check-input push-dtype-chk" type="checkbox" value="alarm" id="pushTypeAlarm" checked>
+                                                        <label class="form-check-label text-xs" for="pushTypeAlarm">alarm</label>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div class="d-flex justify-content-end">
+                                            <button type="button" id="btnGuardarPushConfig" class="btn btn-sm btn-primary mb-0">
+                                                <i class="fa fa-save me-1"></i> Guardar Configuración Push
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {{-- Simulador y Diagnóstico Técnico --}}
+                            <div class="col-lg-5">
+                                <div class="card border shadow-none h-100">
+                                    <div class="card-header py-2 bg-light">
+                                        <span class="fw-bold text-sm">
+                                            <i class="fa fa-vial me-1 text-info"></i>Simulador / Prueba Técnica Push v1.1
+                                        </span>
+                                    </div>
+                                    <div class="card-body py-3">
+                                        <p class="text-xs text-muted mb-2">
+                                            Ejecuta un paquete sintético con formato oficial v1.1 para verificar parseo, deduplicación, latencia y guardado en BD antes de activar producción.
+                                        </p>
+                                        <div class="row g-2 mb-2">
+                                            <div class="col-5">
+                                                <label for="simPushDataType" class="form-label text-xs fw-bold mb-1">dataType</label>
+                                                <select id="simPushDataType" class="form-select form-select-sm">
+                                                    <option value="gps">gps (Posición)</option>
+                                                    <option value="heartbeat">heartbeat (Latido)</option>
+                                                    <option value="alarm">alarm (Alarma)</option>
+                                                </select>
+                                            </div>
+                                            <div class="col-7">
+                                                <label for="simPushImei" class="form-label text-xs fw-bold mb-1">IMEI (15 dígitos)</label>
+                                                <input type="text" id="simPushImei" class="form-control form-control-sm font-monospace" value="865190071378924">
+                                            </div>
+                                        </div>
+                                        <div class="row g-2 mb-2 d-none" id="simPushAlarmRow">
+                                            <div class="col-12">
+                                                <label for="simPushAlarmCode" class="form-label text-xs fw-bold mb-1">alarmCode</label>
+                                                <select id="simPushAlarmCode" class="form-select form-select-sm">
+                                                    <option value="OVERSPEED">OVERSPEED</option>
+                                                    <option value="FENCEOUT">FENCEOUT</option>
+                                                    <option value="FENCEIN">FENCEIN</option>
+                                                    <option value="SOS">SOS</option>
+                                                    <option value="REMOVE">REMOVE</option>
+                                                    <option value="LOWVOT">LOWVOT</option>
+                                                    <option value="ACCON">ACCON</option>
+                                                    <option value="ACCOFF">ACCOFF</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div class="d-grid mb-2">
+                                            <button type="button" id="btnSimularPush" class="btn btn-sm btn-info mb-0">
+                                                <i class="fa fa-play me-1"></i> Ejecutar Simulación Push
+                                            </button>
+                                        </div>
+                                        <pre class="gps-json-box" style="max-height: 185px;" id="simPushResultado">{ "estado": "Listo para simular paquete HTTP Push v1.1" }</pre>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {{-- Filtros de tablas Push --}}
+                        <div class="row g-2 align-items-end mb-2">
+                            <div class="col-md-5">
+                                <label for="pushFiltroBusqueda" class="form-label text-xs fw-bold mb-1">Buscar IMEI, Equipo, Placas, Alarma o IP</label>
+                                <input type="text" id="pushFiltroBusqueda" class="form-control form-control-sm" placeholder="Ej: 865190, ECO1, OVERSPEED, 119.13...">
+                            </div>
+                            <div class="col-md-3">
+                                <label for="pushFiltroTipoEvento" class="form-label text-xs fw-bold mb-1">Filtrar Eventos</label>
+                                <select id="pushFiltroTipoEvento" class="form-select form-select-sm">
+                                    <option value="">Todos (Alarmas y Rechazos)</option>
+                                    <option value="alarm">Solo Alarmas</option>
+                                    <option value="rejected">Solo Rechazos (401/403)</option>
+                                </select>
+                            </div>
+                            <div class="col-md-2 d-grid">
+                                <button type="button" id="btnRefrescarPush" class="btn btn-sm btn-dark mb-0">
+                                    <i class="fa fa-sync-alt me-1"></i> Consultar Push
+                                </button>
+                            </div>
+                        </div>
+
+                        {{-- Tabla de Últimas Posiciones Push --}}
+                        <h6 class="fw-bold text-sm mt-3 mb-2">
+                            <i class="fa fa-map-marked-alt text-success me-1"></i>Últimas Posiciones Recibidas por HTTP Push
+                        </h6>
+                        <div class="table-responsive mb-4">
+                            <table class="table table-hover table-sm align-items-center gps-table mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>IMEI</th>
+                                        <th>Equipo / Placas</th>
+                                        <th>Empresa</th>
+                                        <th>Coordenadas</th>
+                                        <th>Vel.</th>
+                                        <th>Telemetría</th>
+                                        <th>Última Posición</th>
+                                        <th>Heartbeat</th>
+                                        <th>Estado</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="tbodyPushPosiciones">
+                                    <tr>
+                                        <td colspan="9" class="text-center py-3 text-muted">Selecciona la pestaña HTTP Push para consultar posiciones.</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        {{-- Tabla de Alarmas y Rechazos --}}
+                        <h6 class="fw-bold text-sm mb-2">
+                            <i class="fa fa-bell text-warning me-1"></i>Alarmas y Rechazos Recientes (Diagnóstico)
+                        </h6>
+                        <div class="table-responsive">
+                            <table class="table table-hover table-sm align-items-center gps-table mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Fecha</th>
+                                        <th>Tipo</th>
+                                        <th>IMEI</th>
+                                        <th>Alarma / Geocerca</th>
+                                        <th>IP Origen</th>
+                                        <th>HTTP</th>
+                                        <th>Detalle</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="tbodyPushEventos">
+                                    <tr>
+                                        <td colspan="7" class="text-center py-3 text-muted">Sin eventos registrados.</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -391,6 +675,11 @@
             probar: @json(route('admin.gps.monitor.probar')),
             logs: @json(route('admin.gps.monitor.logs')),
             limpiarCooldown: @json(route('admin.gps.monitor.limpiar_cooldown')),
+            pushResumen: @json(route('admin.gps.monitor.push.resumen')),
+            pushConfig: @json(route('admin.gps.monitor.push.config')),
+            pushRotarToken: @json(route('admin.gps.monitor.push.rotar_token')),
+            pushRevelarToken: @json(route('admin.gps.monitor.push.revelar_token')),
+            pushSimular: @json(route('admin.gps.monitor.push.simular')),
             csrf: @json(csrf_token()),
         };
     </script>

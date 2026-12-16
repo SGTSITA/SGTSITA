@@ -40,6 +40,12 @@ return [
         'appkey' => env('GLOBAL_GPS_ACCESS_KEY'),
         'url_base' => env('GLOBAL_GPS_API_URL'),
     ],
+    'global_gps_push' => [
+        'token'       => env('GLOBAL_GPS_PUSH_TOKEN'),
+        'header_name' => env('GLOBAL_GPS_PUSH_HEADER', 'accessToken'),
+        'enforce_ip'  => filter_var(env('GLOBAL_GPS_PUSH_ENFORCE_IP', false), FILTER_VALIDATE_BOOLEAN),
+        'allowed_ips' => array_values(array_filter(array_map('trim', explode(',', (string) env('GLOBAL_GPS_PUSH_ALLOWED_IPS', '163.53.170.38,119.13.102.160'))))),
+    ],
     'SkyAngelGps' => [
         'url_base' => env('SKY_ANGEL_GPS_URL'),
         'username' => env('SKY_ANGEL_GPS_USERNAME'),

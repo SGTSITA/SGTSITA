@@ -81,8 +81,12 @@ class ClientController extends Controller
         return view('client.new_subclient', ["idClient" => $request->idClient]);
     }
 
-    public function subcliente_list(): View
+    public function subcliente_list(): View|RedirectResponse
     {
+        if ((int) (Auth::user()?->id_cliente ?? 0) === 0) {
+            return redirect()->route('clientes.index');
+        }
+
         return view('client.subcliente_list');
     }
 

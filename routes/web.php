@@ -262,7 +262,8 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
 
         // ==================== C L I E N T E S ====================
         Route::redirect('clients', '/clientes');
-        Route::redirect('clientes/list', '/clientes');
+        // Nota: GET /clientes/list está definido en routes/externos.php (client.subcliente.list) para clientes externos;
+        // los usuarios internos (id_cliente === 0) se redirigen a /clientes desde ClientController::subcliente_list().
         Route::resource('clientes', ClientController::class);
         Route::post('clientes/get-list', [App\Http\Controllers\ClientController::class,'get_list'])->name('clientes.get');
         Route::post('clientes/create', [App\Http\Controllers\ClientController::class, 'create'])->name('create.clientes');
@@ -921,6 +922,13 @@ Route::get('/admin/auditoria-data/export-excel', [App\Http\Controllers\Auditoria
         Route::post('/probar-conexion', [App\Http\Controllers\GpsAdminController::class, 'probarConexion'])->name('admin.gps.monitor.probar');
         Route::get('/logs', [App\Http\Controllers\GpsAdminController::class, 'logs'])->name('admin.gps.monitor.logs');
         Route::post('/limpiar-cooldown', [App\Http\Controllers\GpsAdminController::class, 'limpiarCooldown'])->name('admin.gps.monitor.limpiar_cooldown');
+
+        // Configuración y Diagnóstico HTTP Push v1.1 Global Móvil (SDD-036)
+        Route::get('/push/resumen', [App\Http\Controllers\GpsAdminController::class, 'pushResumen'])->name('admin.gps.monitor.push.resumen');
+        Route::post('/push/config', [App\Http\Controllers\GpsAdminController::class, 'guardarPushConfig'])->name('admin.gps.monitor.push.config');
+        Route::post('/push/rotar-token', [App\Http\Controllers\GpsAdminController::class, 'rotarPushToken'])->name('admin.gps.monitor.push.rotar_token');
+        Route::post('/push/revelar-token', [App\Http\Controllers\GpsAdminController::class, 'revelarPushToken'])->name('admin.gps.monitor.push.revelar_token');
+        Route::post('/push/simular', [App\Http\Controllers\GpsAdminController::class, 'simularPush'])->name('admin.gps.monitor.push.simular');
     });
 
 
