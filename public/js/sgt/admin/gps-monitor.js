@@ -6,6 +6,11 @@
     let ultimosGlobales = [];
     let ultimosEquipos = [];
     let ultimosLogs = [];
+    let ultimasPosicionesPush = [];
+    let ultimosEventosPush = [];
+    let pushConfigActual = null;
+    let pushTokenVisible = false;
+    let pushTokenPlanoTemp = '';
 
     function esc(str) {
         return String(str ?? '')
@@ -368,6 +373,428 @@
             }
             const texto = ultimosLogs.map((l) => l.texto || '').join('\r\n');
             descargarArchivo('\uFEFF' + texto, `gps_logs_en_vivo_${ts}.txt`, 'text/plain;charset=utf-8;');
+            return;
+        }
+
+        const tabPushActivo = document.getElementById('tab-push')?.classList.contains('active');
+        if (tabPushActivo) {
+            if (ultimasPosicionesPush.length) {
+                const headers = [
+                    'IMEI',
+                    'Equipo',
+                    'Placas',
+                    'Empresa',
+                    'Lat',
+                    'Lng',
+                    'Velocidad (km/h)',
+                    'Tipo Fix',
+                    'Voltaje',
+                    'Batería %',
+                    'ACC',
+                    'Última Posición',
+                    'Último Heartbeat',
+                    'Estado',
+                ];
+                const filas = ultimasPosicionesPush.map((p) => [
+                    csvCell(p.imei, true),
+                    csvCell(p.id_equipo),
+                    csvCell(p.placas),
+                    csvCell(p.empresa),
+                    csvCell(p.lat ?? ''),
+                    csvCell(p.lng ?? ''),
+                    csvCell(p.speed ?? ''),
+                    csvCell(p.position_type),
+                    csvCell(p.external_voltage ?? ''),
+                    csvCell(p.battery_capacity ?? ''),
+                    csvCell(p.acc_status === null ? '-' : (p.acc_status ? 'ON' : 'OFF')),
+                    csvCell(p.event_time_iso),
+                    csvCell(p.heartbeat_iso),
+                    csvCell(p.fresco ? 'Fresco' : 'Expirado'),
+                ].join(','));
+                const csv = '\uFEFF' + [headers.map((h) => csvCell(h)).join(','), ...filas].join('\r\n');
+                descargarArchivo(csv, `gps_http_push_posiciones_${ts}.csv`, 'text/csv;charset=utf-8;');
+                return;
+            }
+
+            if (ultimosEventosPush.length) {
+                const headers = ['Fecha', 'Tipo', 'IMEI', 'Alarma', 'Geocerca', 'IP Origen', 'HTTP', 'Detalle'];
+                const filas = ultimosEventosPush.map((ev) => [
+                    csvCell(ev.created_at),
+                    csvCell(ev.data_type),
+                    csvCell(ev.imei, true),
+                    csvCell(ev.alarm_code),
+                    csvCell(ev.fence_name),
+                    csvCell(ev.source_ip),
+                    csvCell(ev.http_status),
+                    csvCell(ev.status_detail),
+                ].join(','));
+                const csv = '\uFEFF' + [headers.map((h) => csvCell(h)).join(','), ...filas].join('\r\n');
+                descargarArchivo(csv, `gps_http_push_eventos_${ts}.csv`, 'text/csv;charset=utf-8;');
+                return;
+            }
+
+            notificarSinDatos('No hay posiciones ni eventos HTTP Push cargados para exportar.');
+        }
+    }
+
+    async function cargarResumenPush() {
+        if (!routes.pushResumen) return;
+        const params = new URLSearchParams({
+            q: document.getElementById('pushFiltroBusqueda')?.value || '',
+            tipo_evento: document.getElementById('pushFiltroTipoEvento')?.value || '',
+        });
+
+        try {
+            const resp = await fetch(`${routes.pushResumen}?${params.toString()}`, {
+                headers: { Accept: 'application/json' },
+            });
+            const data = await resp.json();
+            pushConfigActual = data.config || {};
+            renderPushConfig(pushConfigActual);
+            renderPushKpis(data.kpis || {}, pushConfigActual);
+            renderPushPosiciones(data.posiciones || []);
+            renderPushEventos(data.eventos || []);
+        } catch (err) {
+            console.error('Error cargando resumen HTTP Push:', err);
+        }
+    }
+
+    function renderPushConfig(cfg) {
+        const setVal = (id, val) => {
+            const el = document.getElementById(id);
+            if (el) el.value = val ?? '';
+        };
+        const setChk = (id, val) => {
+            const el = document.getElementById(id);
+            if (el) el.checked = Boolean(val);
+        };
+
+        setVal('pushWebhookUrl', cfg.webhook_url || '');
+        setVal('pushHeaderName', cfg.header_name || 'accessToken');
+        setVal('pushFreshnessTtl', cfg.freshness_ttl_minutes ?? 15);
+        setVal('pushRetentionDays', cfg.retention_days ?? 15);
+        setVal('pushAllowedIps', Array.isArray(cfg.allowed_ips) ? cfg.allowed_ips.join(', ') : '');
+
+        setChk('pushEnabled', cfg.enabled);
+        setChk('pushFallbackRest', cfg.fallback_rest_enabled);
+        setChk('pushEnforceIp', cfg.enforce_ip_whitelist);
+
+        const types = Array.isArray(cfg.accepted_data_types) ? cfg.accepted_data_types : ['gps', 'heartbeat', 'alarm'];
+        document.querySelectorAll('.push-dtype-chk').forEach((chk) => {
+            chk.checked = types.includes(chk.value);
+        });
+
+        const tokenInput = document.getElementById('pushTokenDisplay');
+        if (tokenInput) {
+            if (pushTokenVisible && pushTokenPlanoTemp) {
+                tokenInput.value = pushTokenPlanoTemp;
+            } else {
+                tokenInput.value = cfg.has_token ? (cfg.token_masked || '••••••••••••') : '';
+            }
+        }
+
+        const origenEl = document.getElementById('pushTokenOrigenLabel');
+        if (origenEl) {
+            const mapOrigen = {
+                bd: 'guardado cifrado en BD',
+                env: 'desde .env (GLOBAL_GPS_PUSH_TOKEN)',
+                sin_configurar: 'sin configurar',
+            };
+            origenEl.textContent = mapOrigen[cfg.token_origen] || cfg.token_origen || '';
+        }
+
+        const badgeTab = document.getElementById('badgePushEstado');
+        if (badgeTab) {
+            badgeTab.className = cfg.enabled ? 'badge bg-success ms-1' : 'badge bg-secondary ms-1';
+            badgeTab.textContent = cfg.enabled ? 'Activo' : 'Inactivo';
+        }
+    }
+
+    function renderPushKpis(kpis, cfg) {
+        const estadoBadge = document.getElementById('pushKpiEstadoBadge');
+        if (estadoBadge) {
+            if (cfg.enabled) {
+                estadoBadge.className = 'badge bg-success';
+                estadoBadge.textContent = cfg.fallback_rest_enabled ? 'Push-First + Fallback REST' : 'Solo HTTP Push';
+            } else {
+                estadoBadge.className = 'badge bg-secondary';
+                estadoBadge.textContent = 'Receptor listo (Push-First apagado)';
+            }
+        }
+        const ult = document.getElementById('pushKpiUltimoPaquete');
+        if (ult) {
+            ult.textContent = cfg.last_received_at
+                ? `Último: ${cfg.last_received_hace} (${cfg.last_data_type} · ${cfg.last_received_ip})`
+                : 'Último paquete: sin recepción aún';
+        }
+
+        const setText = (id, text) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = text;
+        };
+        setText('pushKpiImeis', kpis.total_imeis ?? 0);
+        setText('pushKpiImeisFrescos', `Frescos (en TTL): ${kpis.imeis_frescos ?? 0}`);
+        setText('pushKpiGps24h', `${kpis.gps_24h ?? 0} GPS`);
+        setText('pushKpiHb24h', `Heartbeat: ${kpis.heartbeat_24h ?? 0}`);
+        setText('pushKpiAlarmas24h', kpis.alarmas_24h ?? 0);
+        setText('pushKpiRechazos24h', kpis.rechazos_24h ?? 0);
+        setText('pushKpiQueueDriver', `Cola: ${cfg.queue_connection || 'sync'}`);
+    }
+
+    function renderPushPosiciones(rows) {
+        ultimasPosicionesPush = Array.isArray(rows) ? rows : [];
+        const tbody = document.getElementById('tbodyPushPosiciones');
+        if (!tbody) return;
+
+        if (!ultimasPosicionesPush.length) {
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center py-3 text-muted">Aún no se han recibido posiciones HTTP Push.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = ultimasPosicionesPush.map((p) => {
+            const coordsHtml = (p.lat !== null && p.lng !== null)
+                ? `<a href="https://www.google.com/maps?q=${encodeURIComponent(p.lat + ',' + p.lng)}" target="_blank" rel="noopener" class="text-primary text-xs">${esc(p.lat.toFixed(5))}, ${esc(p.lng.toFixed(5))}</a> <span class="badge bg-light text-dark border">${esc(p.position_type)}</span>`
+                : '<span class="text-muted text-xs">Solo heartbeat</span>';
+
+            const tele = [];
+            if (p.external_voltage !== null) tele.push(`${p.external_voltage}V`);
+            if (p.battery_capacity !== null) tele.push(`Bat ${p.battery_capacity}%`);
+            if (p.acc_status !== null) tele.push(`ACC ${p.acc_status ? 'ON' : 'OFF'}`);
+
+            const estadoBadge = p.fresco
+                ? '<span class="badge bg-success">Fresco</span>'
+                : '<span class="badge bg-secondary">Expirado</span>';
+
+            return `
+                <tr>
+                    <td><code>${esc(p.imei)}</code></td>
+                    <td class="fw-semibold">${esc(p.id_equipo)} <small class="text-muted">${esc(p.placas)}</small></td>
+                    <td class="text-xs">${esc(p.empresa)}</td>
+                    <td>${coordsHtml}</td>
+                    <td>${p.speed !== null ? esc(p.speed) + ' km/h' : '-'}</td>
+                    <td class="text-xs">${esc(tele.join(' · ') || '-')}</td>
+                    <td class="text-xs text-muted">${esc(p.event_time_iso)}</td>
+                    <td class="text-xs text-muted">${esc(p.heartbeat_iso)}</td>
+                    <td>${estadoBadge}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function renderPushEventos(rows) {
+        ultimosEventosPush = Array.isArray(rows) ? rows : [];
+        const tbody = document.getElementById('tbodyPushEventos');
+        if (!tbody) return;
+
+        if (!ultimosEventosPush.length) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center py-3 text-muted">Sin alarmas ni rechazos recientes.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = ultimosEventosPush.map((ev) => {
+            const tipoBadge = ev.data_type === 'rejected'
+                ? '<span class="badge bg-danger">RECHAZADO</span>'
+                : `<span class="badge bg-warning text-dark">${esc(ev.data_type.toUpperCase())}</span>`;
+
+            const alarmaInfo = ev.alarm_code && ev.alarm_code !== '-'
+                ? `<code>${esc(ev.alarm_code)}</code>${ev.fence_name && ev.fence_name !== '-' ? ' · ' + esc(ev.fence_name) : ''}`
+                : '-';
+
+            return `
+                <tr>
+                    <td class="text-xs text-muted">${esc(ev.created_at)}</td>
+                    <td>${tipoBadge}</td>
+                    <td><code>${esc(ev.imei)}</code></td>
+                    <td class="text-xs">${alarmaInfo}</td>
+                    <td class="text-xs"><code>${esc(ev.source_ip)}</code></td>
+                    <td><span class="badge ${ev.http_status >= 400 ? 'bg-danger' : 'bg-success'}">${esc(ev.http_status)}</span></td>
+                    <td class="text-xs">${esc(ev.status_detail)}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    async function guardarPushConfig() {
+        const types = Array.from(document.querySelectorAll('.push-dtype-chk:checked')).map((c) => c.value);
+        const payload = {
+            enabled: Boolean(document.getElementById('pushEnabled')?.checked),
+            fallback_rest_enabled: Boolean(document.getElementById('pushFallbackRest')?.checked),
+            header_name: (document.getElementById('pushHeaderName')?.value || 'accessToken').trim(),
+            enforce_ip_whitelist: Boolean(document.getElementById('pushEnforceIp')?.checked),
+            allowed_ips: document.getElementById('pushAllowedIps')?.value || '',
+            accepted_data_types: types.length ? types : ['gps'],
+            freshness_ttl_minutes: Number(document.getElementById('pushFreshnessTtl')?.value || 15),
+            retention_days: Number(document.getElementById('pushRetentionDays')?.value || 15),
+        };
+
+        try {
+            const resp = await fetch(routes.pushConfig, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': routes.csrf,
+                },
+                body: JSON.stringify(payload),
+            });
+            const data = await resp.json();
+            if (!resp.ok) {
+                const msg = data.message || 'Error al guardar configuración.';
+                if (window.Swal) Swal.fire('Error', msg, 'error');
+                return;
+            }
+            if (window.Swal) Swal.fire('Guardado', data.message || 'Configuración actualizada.', 'success');
+            cargarResumenPush();
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
+    async function rotarPushToken() {
+        if (window.Swal) {
+            const conf = await Swal.fire({
+                title: '¿Generar nuevo token permanente?',
+                text: 'Si Global Móvil ya tenía configurado un token anterior, deberás entregarles el nuevo token para mantener el Push activo.',
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: 'Sí, generar',
+                cancelButtonText: 'Cancelar',
+            });
+            if (!conf.isConfirmed) return;
+        }
+
+        try {
+            const resp = await fetch(routes.pushRotarToken, {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': routes.csrf,
+                },
+            });
+            const data = await resp.json();
+            if (data.success && data.token) {
+                pushTokenPlanoTemp = data.token;
+                pushTokenVisible = true;
+                const el = document.getElementById('pushTokenDisplay');
+                if (el) el.value = data.token;
+                if (window.Swal) {
+                    Swal.fire('Token generado', 'El nuevo token permanente se guardó cifrado y ya está visible para copiarlo.', 'success');
+                }
+                cargarResumenPush();
+            }
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
+    async function toggleRevelarPushToken() {
+        const input = document.getElementById('pushTokenDisplay');
+        if (!input) return;
+
+        if (pushTokenVisible) {
+            pushTokenVisible = false;
+            pushTokenPlanoTemp = '';
+            input.value = pushConfigActual?.has_token ? (pushConfigActual.token_masked || '••••••••••••') : '';
+            return;
+        }
+
+        try {
+            const resp = await fetch(routes.pushRevelarToken, {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': routes.csrf,
+                },
+            });
+            const data = await resp.json();
+            if (!data.success || !data.token) {
+                if (window.Swal) Swal.fire('Sin token', data.message || 'Genera un token primero.', 'info');
+                return;
+            }
+            pushTokenPlanoTemp = data.token;
+            pushTokenVisible = true;
+            input.value = data.token;
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
+    async function copiarPushToken() {
+        let token = pushTokenPlanoTemp;
+        if (!token) {
+            const resp = await fetch(routes.pushRevelarToken, {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': routes.csrf,
+                },
+            });
+            const data = await resp.json();
+            if (!data.success || !data.token) {
+                if (window.Swal) Swal.fire('Sin token', 'Primero genera un token permanente.', 'info');
+                return;
+            }
+            token = data.token;
+        }
+        await navigator.clipboard?.writeText(token);
+        if (window.Swal) Swal.fire('Copiado', 'Token permanente copiado al portapapeles.', 'success');
+    }
+
+    async function copiarFichaGlobalMovil() {
+        const resp = await fetch(routes.pushRevelarToken, {
+            method: 'POST',
+            headers: {
+                Accept: 'application/json',
+                'X-CSRF-TOKEN': routes.csrf,
+            },
+        });
+        const data = await resp.json();
+        const token = data.token || '<GENERAR_TOKEN_EN_PANEL>';
+        const header = data.header_name || document.getElementById('pushHeaderName')?.value || 'accessToken';
+        const url = data.webhook_url || document.getElementById('pushWebhookUrl')?.value || '';
+        const types = Array.from(document.querySelectorAll('.push-dtype-chk:checked')).map((c) => c.value).join(', ');
+
+        const ficha = [
+            'Datos técnicos para activar HTTP Push v1.1 (SGTSITA):',
+            `- Endpoint URL (POST): ${url}`,
+            `- Data types: ${types || 'gps, heartbeat, alarm'}`,
+            `- Header de autenticación: ${header}`,
+            `- Token permanente: ${token}`,
+            '- Formato esperado: JSON array UTF-8, respuesta HTTP 200 {"code":0,"message":"success"}',
+            '- IPs oficiales autorizadas: 163.53.170.38 (Test) / 119.13.102.160 (Producción)',
+        ].join('\n');
+
+        await navigator.clipboard?.writeText(ficha);
+        if (window.Swal) Swal.fire('Ficha copiada', 'Lista para pegar y enviar al equipo técnico de Global Móvil.', 'success');
+    }
+
+    async function ejecutarSimulacionPush() {
+        const btn = document.getElementById('btnSimularPush');
+        const box = document.getElementById('simPushResultado');
+        if (btn) btn.disabled = true;
+        if (box) box.textContent = 'Ejecutando simulación HTTP Push v1.1...';
+
+        try {
+            const resp = await fetch(routes.pushSimular, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': routes.csrf,
+                },
+                body: JSON.stringify({
+                    data_type: document.getElementById('simPushDataType')?.value || 'gps',
+                    imei: (document.getElementById('simPushImei')?.value || '').trim(),
+                    alarm_code: document.getElementById('simPushAlarmCode')?.value || null,
+                }),
+            });
+            const data = await resp.json();
+            if (box) box.textContent = JSON.stringify(data, null, 2);
+            cargarResumenPush();
+        } catch (err) {
+            if (box) box.textContent = JSON.stringify({ error: err.message }, null, 2);
+        } finally {
+            if (btn) btn.disabled = false;
         }
     }
 
@@ -403,6 +830,9 @@
             if (document.getElementById('tab-logs')?.classList.contains('active')) {
                 cargarLogs();
             }
+            if (document.getElementById('tab-push')?.classList.contains('active')) {
+                cargarResumenPush();
+            }
         });
         document.getElementById('filtroGpsCompany')?.addEventListener('change', cargarDatos);
         document.getElementById('filtroEstado')?.addEventListener('change', cargarDatos);
@@ -413,6 +843,27 @@
         document.getElementById('btnLimpiarCooldown')?.addEventListener('click', limpiarCooldown);
         document.getElementById('btnCargarLogs')?.addEventListener('click', cargarLogs);
         document.getElementById('tab-logs-btn')?.addEventListener('shown.bs.tab', cargarLogs);
+        document.getElementById('tab-push-btn')?.addEventListener('shown.bs.tab', cargarResumenPush);
+        document.getElementById('btnGuardarPushConfig')?.addEventListener('click', guardarPushConfig);
+        document.getElementById('btnRotarPushToken')?.addEventListener('click', rotarPushToken);
+        document.getElementById('btnRevelarPushToken')?.addEventListener('click', toggleRevelarPushToken);
+        document.getElementById('btnCopiarPushToken')?.addEventListener('click', copiarPushToken);
+        document.getElementById('btnCopiarFichaPush')?.addEventListener('click', copiarFichaGlobalMovil);
+        document.getElementById('btnCopiarPushUrl')?.addEventListener('click', async () => {
+            const url = document.getElementById('pushWebhookUrl')?.value || '';
+            await navigator.clipboard?.writeText(url);
+            if (window.Swal) Swal.fire('Copiado', 'URL del webhook copiada al portapapeles.', 'success');
+        });
+        document.getElementById('btnSimularPush')?.addEventListener('click', ejecutarSimulacionPush);
+        document.getElementById('btnRefrescarPush')?.addEventListener('click', cargarResumenPush);
+        document.getElementById('pushFiltroTipoEvento')?.addEventListener('change', cargarResumenPush);
+        document.getElementById('pushFiltroBusqueda')?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') cargarResumenPush();
+        });
+        document.getElementById('simPushDataType')?.addEventListener('change', (e) => {
+            const row = document.getElementById('simPushAlarmRow');
+            if (row) row.classList.toggle('d-none', e.target.value !== 'alarm');
+        });
         document.getElementById('logFiltroTexto')?.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') cargarLogs();
         });
@@ -439,5 +890,6 @@
         });
 
         cargarDatos();
+        cargarResumenPush();
     });
 })();

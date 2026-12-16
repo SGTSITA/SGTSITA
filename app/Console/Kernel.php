@@ -20,6 +20,7 @@ class Kernel extends ConsoleKernel
         Commands\SaldosBancariosCommand::class,
         Commands\cmdRastreoInterval::class,
         Commands\LimpiarHistoriales::class,
+        Commands\PurgarGpsPushEventsCommand::class,
     ];
 
     /**
@@ -32,6 +33,7 @@ class Kernel extends ConsoleKernel
     {
         $schedule->command('command:saldosBancarios')->daily();
         $schedule->command('db:limpiar-historiales')->dailyAt('02:00');
+        $schedule->command('gps:push-purgar-eventos')->dailyAt('03:30');
 
         try {
             $intervalSetting = RastreoIntervals::where('task_name', 'rastreo_gps_interval')->first();
