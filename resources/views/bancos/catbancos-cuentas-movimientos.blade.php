@@ -719,7 +719,14 @@
             e.preventDefault();
 
             const form = this;
+            const montoInput = form.querySelector('input[name="monto"]');
+            const montoLimpio = parseFloat(String(montoInput?.value || '').replace(/,/g, '').replace(/[^0-9.]/g, ''));
+            if (isNaN(montoLimpio) || montoLimpio < 0.01) {
+                Swal.fire('Monto inválido', 'Ingrese un monto mayor a 0.00', 'warning');
+                return;
+            }
             const formData = new FormData(form);
+            formData.set('monto', montoLimpio.toFixed(2));
 
             Swal.fire({
                 title: 'Aplicando transferencia...',

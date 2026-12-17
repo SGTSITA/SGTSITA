@@ -67,3 +67,8 @@ Route::post('/operador/iniciar-viaje', [App\Http\Controllers\ApiValidationContro
 Route::post('/operador/apertura-contenedor', [App\Http\Controllers\ApiValidationController::class, 'aperturaContenedor']);
 Route::post('/operador/finalizar-viaje', [App\Http\Controllers\ApiValidationController::class, 'finalizarViajeOperador']);
 Route::post('/operador/estatus-flujo', [App\Http\Controllers\ApiValidationController::class, 'obtenerEstatusFlujo']);
+
+// Webhook oficial Global Móvil / IOPGPS HTTP Push v1.1 (SDD-036)
+Route::post('/webhooks/global-gps/push', [App\Http\Controllers\GlobalGpsPushWebhookController::class, 'recibir'])
+    ->withoutMiddleware(['throttle:api'])
+    ->name('webhooks.global_gps.push');

@@ -9,6 +9,7 @@ use App\Dto\ApiResponse;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 
+
 trait GlobalGpsTrait
 {
     public static function generateSignature($secretKey, $timestamp)
@@ -137,6 +138,20 @@ trait GlobalGpsTrait
         }
     }
 
+    private static function resolvePushLocationsForImeis(array $imeis): array
+    {
+        try {
+            return app(\App\Services\GlobalGpsPushService::class)->obtenerUbicacionesPorImeis($imeis);
+        } catch (\Throwable $e) {
+            return [
+                'enabled'               => false,
+                'fallback_rest_enabled' => true,
+                'freshness_ttl_minutes' => 15,
+                'locations'             => [],
+            ];
+        }
+    }
+
 public static function getManyByCredentialGroups(array $gruposGlobal): array
 {
     $endpointAuth = config('services.globalGps.url_base') . '/api/auth';
@@ -148,8 +163,22 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
     $resultados = [];
     $imeisPendientesPorGrupo = [];
 
-    // 1. Revisar caché de ubicaciones ANTES de pedir /api/auth:
-    // si todos los IMEIs de un grupo ya están en caché, no se consume cuota de autenticación.
+    // 0. Push-First: consultar ubicaciones frescas en BD local (HTTP Push v1.1) antes de tocar caché/REST
+    $todosImeis = [];
+    foreach ($gruposGlobal as $grupo) {
+        foreach ($grupo['items'] ?? [] as $item) {
+            $imeiItem = trim((string) ($item['imei'] ?? ''));
+            if ($imeiItem !== '') {
+                $todosImeis[] = $imeiItem;
+            }
+        }
+    }
+    $pushLookup = self::resolvePushLocationsForImeis($todosImeis);
+    $pushLocations = $pushLookup['locations'] ?? [];
+    $pushSoloSinFallback = !empty($pushLookup['enabled']) && empty($pushLookup['fallback_rest_enabled']);
+
+    // 1. Revisar ubicaciones Push y caché de ubicaciones ANTES de pedir /api/auth:
+    // si todos los IMEIs de un grupo ya están resueltos, no se consume cuota de autenticación.
     foreach ($gruposGlobal as $index => $grupo) {
         $resolved = self::resolveGlobalCredentials($grupo['credenciales'] ?? []);
         $key = $resolved['key'];
@@ -159,6 +188,26 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
         foreach ($grupo['items'] as $item) {
             $imei = trim((string) ($item['imei'] ?? ''));
             if ($imei === '') {
+                continue;
+            }
+
+            if (isset($pushLocations[$imei])) {
+                $resultados[$index][$imei] = new ApiResponse(
+                    success: true,
+                    data: $pushLocations[$imei],
+                    message: 'Consulta exitosa (HTTP Push)',
+                    status: 200
+                );
+                continue;
+            }
+
+            if ($pushSoloSinFallback) {
+                $resultados[$index][$imei] = new ApiResponse(
+                    success: false,
+                    data: null,
+                    message: 'Sin posición HTTP Push reciente (fallback REST desactivado)',
+                    status: 404
+                );
                 continue;
             }
 
@@ -199,7 +248,7 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
             $lockKey = 'gps:globalgps:lock:' . md5($auth['apiid'] . '|' . $auth['key']);
 
             $attempts = 0;
-            while (\Cache::has($lockKey) && $attempts < 10) {
+            while (Cache::has($lockKey) && $attempts < 10) {
                 usleep(500000);
                 $attempts++;
             }
@@ -217,7 +266,7 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
                 continue;
             }
 
-            \Cache::put($lockKey, true, 20);
+            Cache::put($lockKey, true, 20);
 
             try {
                 $timestamp = time();
@@ -267,7 +316,7 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
                 ]);
                 $tokens[$index] = null;
             } finally {
-                \Cache::forget($lockKey);
+                Cache::forget($lockKey);
             }
 
             usleep(250000);
@@ -505,10 +554,34 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
     $resultados = [];
     $pendientes = [];
 
+    $pushLookup = self::resolvePushLocationsForImeis($imeis);
+    $pushLocations = $pushLookup['locations'] ?? [];
+    $pushSoloSinFallback = !empty($pushLookup['enabled']) && empty($pushLookup['fallback_rest_enabled']);
+
     foreach ($imeis as $imei) {
         $imei = trim($imei);
 
         if (!$imei) {
+            continue;
+        }
+
+        if (isset($pushLocations[$imei])) {
+            $resultados[$imei] = new ApiResponse(
+                success: true,
+                data: $pushLocations[$imei],
+                message: 'Consulta exitosa (HTTP Push)',
+                status: 200
+            );
+            continue;
+        }
+
+        if ($pushSoloSinFallback) {
+            $resultados[$imei] = new ApiResponse(
+                success: false,
+                data: null,
+                message: 'Sin posición HTTP Push reciente (fallback REST desactivado)',
+                status: 404
+            );
             continue;
         }
 
@@ -744,6 +817,27 @@ public static function getAccessToken($apikey, $idUs, bool $forceRefresh = false
 }
 public static function getDeviceRealTimeLocation($imei, $apikey, $idUs)
 {
+    $imeiLimpio = trim((string) $imei);
+    if ($imeiLimpio !== '') {
+        $pushLookup = self::resolvePushLocationsForImeis([$imeiLimpio]);
+        if (isset($pushLookup['locations'][$imeiLimpio])) {
+            return new ApiResponse(
+                success: true,
+                data: $pushLookup['locations'][$imeiLimpio],
+                message: 'Consulta exitosa (HTTP Push)',
+                status: 200
+            );
+        }
+        if (!empty($pushLookup['enabled']) && empty($pushLookup['fallback_rest_enabled'])) {
+            return new ApiResponse(
+                success: false,
+                data: null,
+                message: 'Sin posición HTTP Push reciente (fallback REST desactivado)',
+                status: 404
+            );
+        }
+    }
+
     $key   = $apikey ?: config('services.globalGps.appkey');
     $apiid = $idUs ?: config('services.globalGps.appid');
 
@@ -867,8 +961,8 @@ public static function getDeviceRealTimeLocation($imei, $apikey, $idUs)
 
 private static function getStoredToken(string $cacheKey): ?string
 {
-    if (\Cache::has($cacheKey)) {
-        return \Cache::get($cacheKey);
+    if (Cache::has($cacheKey)) {
+        return Cache::get($cacheKey);
     }
 
     $filePath = storage_path('app/gps_tokens.json');
@@ -877,7 +971,7 @@ private static function getStoredToken(string $cacheKey): ?string
         if (is_array($data) && isset($data[$cacheKey])) {
             $item = $data[$cacheKey];
             if (isset($item['token'], $item['expires_at']) && time() < $item['expires_at']) {
-                \Cache::put($cacheKey, $item['token'], now()->addMinutes(115));
+                Cache::put($cacheKey, $item['token'], now()->addMinutes(115));
                 return $item['token'];
             }
         }
@@ -887,7 +981,7 @@ private static function getStoredToken(string $cacheKey): ?string
 
 private static function storeToken(string $cacheKey, string $token): void
 {
-    \Cache::put($cacheKey, $token, now()->addMinutes(115));
+    Cache::put($cacheKey, $token, now()->addMinutes(115));
 
     $filePath = storage_path('app/gps_tokens.json');
     $data = [];

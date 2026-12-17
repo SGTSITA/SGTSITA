@@ -11,6 +11,18 @@ class TransferenciaBancariaRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('monto')) {
+            $limpio = preg_replace('/[^0-9.\-]/', '', str_replace(',', '', (string) $this->input('monto')));
+            if ($limpio !== '' && is_numeric($limpio)) {
+                $this->merge([
+                    'monto' => number_format((float) $limpio, 2, '.', ''),
+                ]);
+            }
+        }
+    }
+
     public function rules(): array
     {
         return [

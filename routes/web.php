@@ -262,7 +262,8 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
 
         // ==================== C L I E N T E S ====================
         Route::redirect('clients', '/clientes');
-        Route::redirect('clientes/list', '/clientes');
+        // Nota: GET /clientes/list está definido en routes/externos.php (client.subcliente.list) para clientes externos;
+        // los usuarios internos (id_cliente === 0) se redirigen a /clientes desde ClientController::subcliente_list().
         Route::resource('clientes', ClientController::class);
         Route::post('clientes/get-list', [App\Http\Controllers\ClientController::class,'get_list'])->name('clientes.get');
         Route::post('clientes/create', [App\Http\Controllers\ClientController::class, 'create'])->name('create.clientes');
@@ -278,7 +279,7 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
         Route::post('clientes/subclientes/create', [App\Http\Controllers\ClientController::class, 'store_subclientes'])->name('store_subclientes.clientes');
         Route::post('subclientes/edit', [ClientController::class, 'show_edit'])->name('subclientes.show_edit');
         Route::post('subclientes/update', [ClientController::class, 'update_subclientes'])->name('subclientes.update');
-        Route::post('clientes/update', [ClientController::class, 'update_subclientes'])->name('clientes.update_subcliente');
+        // Nota: POST /clientes/update ya está definido en routes/externos.php con nombre 'upadate.subcliente'
 
         // ==================== P R O V E E D O R E S ====================
         Route::get('proveedores', [App\Http\Controllers\ProveedorController::class, 'index'])->name('index.proveedores');
@@ -517,6 +518,14 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
 
             Route::get('/cat-bancos/cuentas/movimientosperiodo/{idcuenta}', [App\Http\Controllers\CatBancoController::class, 'getmovimientosperiodo']);
             Route::get('/cat-bancos/movimientos-unidad', [App\Http\Controllers\CatBancoController::class, 'getMovimientosPorUnidad'])->name('bancos.movimientos.unidad');
+
+            // Panel Admin de Movimientos Bancarios Manuales / Ajuste (SDD-037, exclusivo es_admin === 1)
+            Route::prefix('admin-movimientos')->group(function () {
+                Route::get('/', [App\Http\Controllers\BancoAdminMovimientosController::class, 'index'])->name('bancos.admin.movimientos');
+                Route::get('/data', [App\Http\Controllers\BancoAdminMovimientosController::class, 'data'])->name('bancos.admin.movimientos.data');
+                Route::get('/{id}/impacto', [App\Http\Controllers\BancoAdminMovimientosController::class, 'impacto'])->whereNumber('id')->name('bancos.admin.movimientos.impacto');
+                Route::delete('/{id}', [App\Http\Controllers\BancoAdminMovimientosController::class, 'destroy'])->whereNumber('id')->name('bancos.admin.movimientos.destroy');
+            });
 
             //finaliza bancos v2.0
 
@@ -921,6 +930,13 @@ Route::get('/admin/auditoria-data/export-excel', [App\Http\Controllers\Auditoria
         Route::post('/probar-conexion', [App\Http\Controllers\GpsAdminController::class, 'probarConexion'])->name('admin.gps.monitor.probar');
         Route::get('/logs', [App\Http\Controllers\GpsAdminController::class, 'logs'])->name('admin.gps.monitor.logs');
         Route::post('/limpiar-cooldown', [App\Http\Controllers\GpsAdminController::class, 'limpiarCooldown'])->name('admin.gps.monitor.limpiar_cooldown');
+
+        // Configuración y Diagnóstico HTTP Push v1.1 Global Móvil (SDD-036)
+        Route::get('/push/resumen', [App\Http\Controllers\GpsAdminController::class, 'pushResumen'])->name('admin.gps.monitor.push.resumen');
+        Route::post('/push/config', [App\Http\Controllers\GpsAdminController::class, 'guardarPushConfig'])->name('admin.gps.monitor.push.config');
+        Route::post('/push/rotar-token', [App\Http\Controllers\GpsAdminController::class, 'rotarPushToken'])->name('admin.gps.monitor.push.rotar_token');
+        Route::post('/push/revelar-token', [App\Http\Controllers\GpsAdminController::class, 'revelarPushToken'])->name('admin.gps.monitor.push.revelar_token');
+        Route::post('/push/simular', [App\Http\Controllers\GpsAdminController::class, 'simularPush'])->name('admin.gps.monitor.push.simular');
     });
 
 

@@ -817,10 +817,12 @@ class BancosService
         }
 
         return DB::transaction(function () use ($cuentaOrigen, $cuentaDestino, $monto, $fechaAplicacion, $concepto) {
-            CatBancoCuentasMovimientos::create([
+            $montoRedondeado = round($monto, 2);
+
+            $movOrigen = CatBancoCuentasMovimientos::create([
                 'cuenta_bancaria_id' => $cuentaOrigen,
                 'tipo' => 'cargo',
-                'monto' => $monto,
+                'monto' => $montoRedondeado,
                 'concepto' => $concepto,
                 'fecha_movimiento' => $fechaAplicacion,
                 'origen' => 'transferencia',
@@ -828,21 +830,34 @@ class BancosService
                 'user_id' => auth()->id(),
             ]);
 
-            CatBancoCuentasMovimientos::create([
+            $movDestino = CatBancoCuentasMovimientos::create([
                 'cuenta_bancaria_id' => $cuentaDestino,
                 'tipo' => 'abono',
-                'monto' => $monto,
+                'monto' => $montoRedondeado,
                 'concepto' => $concepto,
                 'fecha_movimiento' => $fechaAplicacion,
                 'origen' => 'transferencia',
                 'referencia' => 'TR',
                 'user_id' => auth()->id(),
             ]);
+
+            $poliza = null;
+            try {
+                /** @var \App\Services\PolizaService $polizaService */
+                $polizaService = app(\App\Services\PolizaService::class);
+                $poliza = $polizaService->contabilizarTransferenciaBancaria($movOrigen, $movDestino);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning(
+                    "No se pudo generar póliza contable para transferencia bancaria ({$movOrigen->id} -> {$movDestino->id}): " . $e->getMessage()
+                );
+            }
 
             return [
                 'success' => true,
                 'status' => 200,
-                'message' => 'Transferencia aplicada correctamente'
+                'message' => 'Transferencia aplicada correctamente',
+                'poliza_id' => $poliza?->id,
+                'poliza_folio' => $poliza?->folio,
             ];
         });
     }

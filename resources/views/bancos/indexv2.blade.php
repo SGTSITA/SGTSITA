@@ -61,6 +61,13 @@
                                 <a href="{{ route('index.bancos') }}" class="btn btn-outline-secondary btn-sm">
                                     Ver historial de bancos (v1)
                                 </a>
+                                @if ((int) (auth()->user()?->es_admin ?? 0) === 1)
+                                    <a href="{{ route('bancos.admin.movimientos') }}"
+                                        class="btn btn-outline-danger btn-sm d-flex align-items-center gap-1"
+                                        title="Administración y eliminación auditada de movimientos manuales/ajuste">
+                                        <i class="fa fa-shield-alt"></i> Administrar movimientos
+                                    </a>
+                                @endif
                                 <!-- CTA secundario -->
                                 {{-- @can('cuentas-create') --}}
                                 <button class="btn btn-success btn-sm d-flex align-items-center gap-1"
@@ -458,7 +465,14 @@
             e.preventDefault();
 
             const form = this;
+            const montoInput = form.querySelector('input[name="monto"]');
+            const montoLimpio = parseFloat(String(montoInput?.value || '').replace(/,/g, '').replace(/[^0-9.]/g, ''));
+            if (isNaN(montoLimpio) || montoLimpio < 0.01) {
+                Swal.fire('Monto inválido', 'Ingrese un monto mayor a 0.00', 'warning');
+                return;
+            }
             const formData = new FormData(form);
+            formData.set('monto', montoLimpio.toFixed(2));
 
             Swal.fire({
                 title: 'Aplicando transferencia...',
