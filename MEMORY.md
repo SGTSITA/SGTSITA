@@ -2,6 +2,11 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Spec 038 (Visor y Descarga de Documentos desde `/cotizaciones/solicitudes`, permiso `documentos-solic-entrantes`):**
+  - En `solicitudes_clientes.blade.php` y `cotizaciones-para-asignar.js`: botón **"Ver Documentos"** en `card-toolbar` protegido con `@can('documentos-solic-entrantes')`, habilitado al seleccionar exactamente 1 contenedor en el AG-Grid.
+  - Nuevo servicio `SolicitudDocumentosService`, Thin Controller `SolicitudDocumentosController` (`403` sin permiso `documentos-solic-entrantes`), rutas `/cotizaciones/solicitudes/{id}/documentos*` y vista Metronic `solicitudes_documentos.blade.php` (soporta sencillo y Full; muestra Tipo, Título/Folio, Fecha y Peso; modal **Ver en grande** para PDF/imagen, descarga individual anti path-traversal y descarga **Todo en ZIP**). Validado con `tests/Feature/SolicitudDocumentosTest.php` (`OK: 2 tests, 18 assertions`).
+- **Comando Artisan `sita:limpiar-global` (`app/Console/Commands/LimpiarEmpresaSitaCommand.php`):**
+  - Limpia exclusivamente la empresa global SITA (auto-detectada por `nombre = 'SITA'` + `requiere_unidad_gasto = 1`, o vía `--empresa=<id>`) dentro de `DB::transaction()`: elimina contenedores/cotizaciones, asignaciones, cobros/estados de cuenta, gastos, liquidaciones/préstamos, pólizas contables, movimientos y cuentas bancarias (`bancos`), conservando intactos `cat_bancos` (catálogo de bancos), `operadores`, `equipos`, clientes, proveedores y catálogo contable. Incluye `--dry-run` y confirmación interactiva (`--force` opcional).
 - **Spec 037 (Panel Admin de Movimientos Bancarios Manuales / Ajuste — `/bancos/admin-movimientos`):**
   - Exclusivo `es_admin === 1` (`403` para no-admins): botón **"Administrar movimientos"** en `/bancos/bancosv2` (`indexv2.blade.php`), Thin Controller `BancoAdminMovimientosController`, FormRequest `EliminarMovimientoBancarioRequest` (motivo obligatorio mín. 10 chars) y servicio `BancosAdminService`.
   - Filtros por **Empresa** (actual, específica o todas las empresas), **Cuenta bancaria** (opcional, filtrada dinámicamente por empresa), **Rango de fechas**, `Solo Manual / Ajuste` vs `Todos` y buscador.

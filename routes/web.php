@@ -329,6 +329,18 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
         // ==================== C O T I Z A C I O N E S  E X T E R N A S====================
         Route::get('/cotizaciones/index/externo', [App\Http\Controllers\CotizacionesController::class, 'index_externo'])->name('index.cotizaciones_manual');
         Route::get('/cotizaciones/solicitudes', [App\Http\Controllers\CotizacionesController::class, 'solicitudesEntrantes'])->name('cotizaciones.entrantes');
+        Route::get('/cotizaciones/solicitudes/{id}/documentos', [App\Http\Controllers\SolicitudDocumentosController::class, 'index'])
+            ->whereNumber('id')
+            ->name('cotizaciones.solicitudes.documentos');
+        Route::get('/cotizaciones/solicitudes/{id}/documentos/ver/{archivo}', [App\Http\Controllers\SolicitudDocumentosController::class, 'ver'])
+            ->whereNumber('id')
+            ->name('cotizaciones.solicitudes.documentos.ver');
+        Route::get('/cotizaciones/solicitudes/{id}/documentos/descargar/{archivo}', [App\Http\Controllers\SolicitudDocumentosController::class, 'descargar'])
+            ->whereNumber('id')
+            ->name('cotizaciones.solicitudes.documentos.descargar');
+        Route::get('/cotizaciones/solicitudes/{id}/documentos/zip', [App\Http\Controllers\SolicitudDocumentosController::class, 'descargarZip'])
+            ->whereNumber('id')
+            ->name('cotizaciones.solicitudes.documentos.zip');
         Route::get('cotizaciones/externo/create', [App\Http\Controllers\CotizacionesController::class, 'create_externo'])->name('create.cotizaciones_externo');
         Route::get('cotizaciones/externo/edit/{id}', [App\Http\Controllers\CotizacionesController::class, 'edit_externo'])->name('edit.cotizaciones_externo');
 
