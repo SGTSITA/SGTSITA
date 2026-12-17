@@ -963,6 +963,74 @@ class PolizaService
     }
 
     /**
+     * Contabiliza una transferencia entre dos cuentas bancarias de la misma empresa
+     * en una sola póliza de diario cuadrada (DEBE Banco Destino / HABER Banco Origen)
+     * y enlaza poliza_id en ambos movimientos bancarios.
+     */
+    public function contabilizarTransferenciaBancaria(
+        \App\Models\CatBancoCuentasMovimientos $movOrigen,
+        \App\Models\CatBancoCuentasMovimientos $movDestino
+    ): ?Poliza {
+        return DB::transaction(function () use ($movOrigen, $movDestino) {
+            $monto = round((float) ($movOrigen->monto ?? 0), 2);
+            if ($monto <= 0) {
+                return null;
+            }
+
+            $movOrigen->loadMissing('cuentaBancaria');
+            $movDestino->loadMissing('cuentaBancaria');
+
+            $idEmpresa = $movOrigen->cuentaBancaria?->id_empresa
+                ?? $movDestino->cuentaBancaria?->id_empresa
+                ?? auth()->user()?->id_empresa
+                ?? 1;
+
+            $cuentaOrigenContableId = $this->resolverCuentaBanco($movOrigen->cuenta_bancaria_id, (int) $idEmpresa);
+            $cuentaDestinoContableId = $this->resolverCuentaBanco($movDestino->cuenta_bancaria_id, (int) $idEmpresa);
+
+            $fecha = $movOrigen->fecha_movimiento
+                ? Carbon::parse($movOrigen->fecha_movimiento)->format('Y-m-d')
+                : now()->format('Y-m-d');
+
+            $conceptoBase = trim((string) ($movOrigen->concepto ?: 'Traspaso entre cuentas bancarias'));
+            $nombreOrigen = $movOrigen->cuentaBancaria?->nombre_beneficiario
+                ?? ('Cuenta #' . $movOrigen->cuenta_bancaria_id);
+            $nombreDestino = $movDestino->cuentaBancaria?->nombre_beneficiario
+                ?? ('Cuenta #' . $movDestino->cuenta_bancaria_id);
+
+            $poliza = $this->crearPoliza([
+                'id_empresa'  => (int) $idEmpresa,
+                'tipo'        => 'diario',
+                'fecha'       => $fecha,
+                'concepto'    => "Transferencia bancaria: {$conceptoBase}",
+                'origen_tipo' => 'transferencia_bancaria',
+                'origen_id'   => $movOrigen->id,
+                'movimientos' => [
+                    [
+                        'cuenta_contable_id' => $cuentaDestinoContableId,
+                        'debe'               => $monto,
+                        'haber'              => 0,
+                        'referencia'         => 'TRASPASO',
+                        'concepto'           => "Ingreso por traspaso a {$nombreDestino} — {$conceptoBase}",
+                    ],
+                    [
+                        'cuenta_contable_id' => $cuentaOrigenContableId,
+                        'debe'               => 0,
+                        'haber'              => $monto,
+                        'referencia'         => 'TRASPASO',
+                        'concepto'           => "Salida por traspaso desde {$nombreOrigen} — {$conceptoBase}",
+                    ],
+                ],
+            ]);
+
+            $movOrigen->update(['poliza_id' => $poliza->id]);
+            $movDestino->update(['poliza_id' => $poliza->id]);
+
+            return $poliza;
+        });
+    }
+
+    /**
      * Contabiliza un movimiento bancario real de CatBancoCuentasMovimientos.
      */
     public function contabilizarMovimientoBancario(\App\Models\CatBancoCuentasMovimientos $mov): ?Poliza

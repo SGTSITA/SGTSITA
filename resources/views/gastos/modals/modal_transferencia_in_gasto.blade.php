@@ -57,8 +57,8 @@
                             </label>
                             <div class="input-group">
                                 <span class="input-group-text">$</span>
-                                <input type="number" step="0.01" min="0.01" name="monto" id="transMonto" class="form-control"
-                                    placeholder="0.00" required>
+                                <input type="text" inputmode="decimal" autocomplete="off" name="monto" id="transMonto"
+                                    class="form-control js-monto-decimal" placeholder="0.00" required>
                             </div>
                         </div>
 
