@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\ConcurrenciaCostosException;
 use App\Models\DocumCotizacion;
 use App\Models\Asignaciones;
 use App\Models\BitacoraViajeOperador;
@@ -2506,6 +2507,8 @@ class CotizacionesService
                         'saldo_pendiente' => round($totalCotizacion - $cobrosCXC, 2),
                         'estado_costo_label' => $tieneCostoCotizacion ? 'Capturado' : 'No capturado',
                         'retencion_automatica' => (bool) ($cot->retencion_automatica ?? true),
+                        'updated_at' => $cot->updated_at?->toIso8601String(),
+                        'asignacion_updated_at' => $asignacion?->updated_at?->toIso8601String(),
                     ];
                 }
             }
@@ -2584,6 +2587,8 @@ class CotizacionesService
                             'total_pagado' => $pagosCXP,
                             'saldo_pendiente' => round($totalProveedor - $pagosCXP, 2),
                             'estado_costo_label' => $tieneCostoProveedor ? 'Capturado' : 'No capturado',
+                            'updated_at' => $cot->updated_at?->toIso8601String(),
+                            'asignacion_updated_at' => $asignacion?->updated_at?->toIso8601String(),
                         ];
                     }
                 }
@@ -2598,25 +2603,180 @@ class CotizacionesService
     }
 
     /**
+     * Verifica si una cotización (o su asignación de proveedor) fue modificada en BD
+     * después de que el usuario cargó la pantalla (Optimistic Locking).
+     * Retorna null si no hay conflicto, o un arreglo con el detalle comparativo si existe conflicto.
+     */
+    protected function verificarConcurrenciaCotizacion(
+        Cotizaciones $cot,
+        ?string $loadedUpdatedAt,
+        array $datosEnviados,
+        string $modo = 'cotizacion',
+        ?Asignaciones $asignacion = null,
+        ?string $loadedAsigUpdatedAt = null
+    ): ?array {
+        $conflictoCot = false;
+        $conflictoAsig = false;
+
+        if (!empty($loadedUpdatedAt) && $cot->updated_at) {
+            try {
+                $loadedCarbon = Carbon::parse($loadedUpdatedAt)->utc();
+                $actualCarbon = $cot->updated_at->copy()->utc();
+                $conflictoCot = $actualCarbon->gt($loadedCarbon);
+            } catch (\Throwable) {
+                $conflictoCot = false;
+            }
+        }
+
+        if ($asignacion && !empty($loadedAsigUpdatedAt) && $asignacion->updated_at) {
+            try {
+                $loadedAsigCarbon = Carbon::parse($loadedAsigUpdatedAt)->utc();
+                $actualAsigCarbon = $asignacion->updated_at->copy()->utc();
+                $conflictoAsig = $actualAsigCarbon->gt($loadedAsigCarbon);
+            } catch (\Throwable) {
+                $conflictoAsig = false;
+            }
+        }
+
+        if (!$conflictoCot && !$conflictoAsig) {
+            return null;
+        }
+
+        $numContenedor = $cot->DocCotizacion?->num_contenedor ?: "Cotización #{$cot->id}";
+        $costosService = app(ViajesCostosService::class);
+        $diferencias = [];
+
+        if ($modo === 'cotizacion' || $modo === 'ambos') {
+            $camposCot = [
+                'precio_viaje' => 'Precio Viaje',
+                'burreo' => 'Burreo',
+                'maniobra' => 'Maniobra',
+                'estadia' => 'Estadía',
+                'otro' => 'Otro',
+                'precio_sobre_peso' => 'Precio Sobrepeso',
+                'base_factura' => 'Base Factura',
+                'base_taref' => 'Base Taref',
+                'iva' => 'IVA',
+                'retencion' => 'Retención',
+                'total' => 'Total Cotización',
+            ];
+
+            foreach ($camposCot as $campo => $etiqueta) {
+                if (!array_key_exists($campo, $datosEnviados)) {
+                    continue;
+                }
+                $valorBd = round((float) ($cot->{$campo} ?? 0), 2);
+                $valorEnv = $costosService->limpiarMonto($datosEnviados[$campo]);
+
+                if ($valorBd !== $valorEnv) {
+                    $diferencias[] = [
+                        'campo' => $campo,
+                        'etiqueta' => $etiqueta,
+                        'actual_bd' => $valorBd,
+                        'enviado' => $valorEnv,
+                    ];
+                }
+            }
+        }
+
+        if ($asignacion && ($modo === 'proveedor' || $modo === 'ambos')) {
+            $camposProv = [
+                'precio_proveedor' => ['col' => 'precio', 'label' => 'Precio Proveedor'],
+                'burreo_proveedor' => ['col' => 'burreo', 'label' => 'Burreo Proveedor'],
+                'maniobra_proveedor' => ['col' => 'maniobra', 'label' => 'Maniobra Proveedor'],
+                'estadia_proveedor' => ['col' => 'estadia', 'label' => 'Estadía Proveedor'],
+                'otro_proveedor' => ['col' => 'otro', 'label' => 'Otro Proveedor'],
+                'sobrepeso_proveedor' => ['col' => 'sobrepeso_proveedor', 'label' => 'Sobrepeso Proveedor'],
+                'total_tonelada' => ['col' => 'total_tonelada', 'label' => 'Total Tonelada Prov.'],
+                'base1_proveedor' => ['col' => 'base1_proveedor', 'label' => 'Base 1 Proveedor'],
+                'base2_proveedor' => ['col' => 'base2_proveedor', 'label' => 'Base 2 Proveedor'],
+                'iva_proveedor' => ['col' => 'iva', 'label' => 'IVA Proveedor'],
+                'retencion_proveedor' => ['col' => 'retencion', 'label' => 'Retención Proveedor'],
+                'total_proveedor' => ['col' => 'total_proveedor', 'label' => 'Total Proveedor'],
+            ];
+
+            foreach ($camposProv as $input => $cfg) {
+                if (!array_key_exists($input, $datosEnviados)) {
+                    continue;
+                }
+                $valorBd = round((float) ($asignacion->{$cfg['col']} ?? 0), 2);
+                $valorEnv = $costosService->limpiarMonto($datosEnviados[$input]);
+
+                if ($valorBd !== $valorEnv) {
+                    $diferencias[] = [
+                        'campo' => $input,
+                        'etiqueta' => $cfg['label'],
+                        'actual_bd' => $valorBd,
+                        'enviado' => $valorEnv,
+                    ];
+                }
+            }
+        }
+
+        $fechaActual = $cot->updated_at
+            ? $cot->updated_at->copy()->setTimezone(config('app.timezone', 'America/Mexico_City'))->format('Y-m-d H:i:s')
+            : null;
+
+        return [
+            'cotizacion_id' => $cot->id,
+            'contenedor' => $numContenedor,
+            'ultima_actualizacion' => $fechaActual,
+            'diferencias' => $diferencias,
+        ];
+    }
+
+    /**
      * Guarda en lote los costos de cotización en viajes->costos y actualiza cotizaciones bajo transacción.
      *
      * @param array $items
      * @param int $idEmpresa
+     * @param array $updatedTimestamps
      * @return int Cantidad de registros actualizados
+     * @throws ConcurrenciaCostosException
      */
-    public function guardarCostosCotizacionMultiple(array $items, int $idEmpresa): int
+    public function guardarCostosCotizacionMultiple(array $items, int $idEmpresa, array &$updatedTimestamps = []): int
     {
-        return DB::transaction(function () use ($items, $idEmpresa) {
+        return DB::transaction(function () use ($items, $idEmpresa, &$updatedTimestamps) {
             $costosService = app(ViajesCostosService::class);
             $actualizados = 0;
             $cotizacionesActualizadas = [];
+            $conflictos = [];
 
             foreach ($items as $item) {
                 if (empty($item['id'])) {
                     continue;
                 }
 
-                $cot = Cotizaciones::where('id_empresa', $idEmpresa)->findOrFail($item['id']);
+                $cot = Cotizaciones::where('id_empresa', $idEmpresa)->lockForUpdate()->findOrFail($item['id']);
+                $asignacion = $cot->DocCotizacion?->Asignaciones;
+
+                $conflicto = $this->verificarConcurrenciaCotizacion(
+                    $cot,
+                    $item['loaded_updated_at'] ?? null,
+                    $item,
+                    'cotizacion',
+                    $asignacion,
+                    $item['loaded_asignacion_updated_at'] ?? null
+                );
+
+                if ($conflicto !== null) {
+                    $conflictos[] = $conflicto;
+                }
+            }
+
+            if (!empty($conflictos)) {
+                throw new ConcurrenciaCostosException(
+                    'Uno o más viajes fueron modificados por otra sesión después de cargar la pantalla. Recargue para evitar sobrescribir cambios.',
+                    $conflictos
+                );
+            }
+
+            foreach ($items as $item) {
+                if (empty($item['id'])) {
+                    continue;
+                }
+
+                $cot = Cotizaciones::where('id_empresa', $idEmpresa)->lockForUpdate()->findOrFail($item['id']);
 
                 $pesoContenedor = floatval($item['peso_contenedor'] ?? $cot->peso_contenedor ?? 0);
                 $pesoReglamentario = floatval($item['peso_reglamentario'] ?? $cot->peso_reglamentario ?: 22);
@@ -2686,6 +2846,11 @@ class CotizacionesService
 
                 $actualizados++;
                 $cotizacionesActualizadas[] = $cot;
+                $cot->refresh();
+                $updatedTimestamps[$cot->id] = [
+                    'updated_at' => $cot->updated_at?->toIso8601String(),
+                    'asignacion_updated_at' => $cot->DocCotizacion?->Asignaciones?->updated_at?->toIso8601String(),
+                ];
             }
 
             // Sincronizar pólizas contables de provisión (CxC vs Ingresos por fletes)
@@ -2725,19 +2890,55 @@ class CotizacionesService
      *
      * @param array $items
      * @param int $idEmpresa
+     * @param array $updatedTimestamps
      * @return int Cantidad de registros actualizados
+     * @throws ConcurrenciaCostosException
      */
-    public function guardarCostosProveedorMultiple(array $items, int $idEmpresa): int
+    public function guardarCostosProveedorMultiple(array $items, int $idEmpresa, array &$updatedTimestamps = []): int
     {
-        return DB::transaction(function () use ($items, $idEmpresa) {
+        return DB::transaction(function () use ($items, $idEmpresa, &$updatedTimestamps) {
             $actualizados = 0;
+            $conflictos = [];
 
             foreach ($items as $item) {
                 if (empty($item['id'])) {
                     continue;
                 }
 
-                $cot = Cotizaciones::where('id_empresa', $idEmpresa)->findOrFail($item['id']);
+                $cot = Cotizaciones::where('id_empresa', $idEmpresa)->lockForUpdate()->findOrFail($item['id']);
+                $asignacion = $cot->DocCotizacion?->Asignaciones;
+
+                if ($asignacion) {
+                    $asignacion = Asignaciones::where('id', $asignacion->id)->lockForUpdate()->first();
+                }
+
+                $conflicto = $this->verificarConcurrenciaCotizacion(
+                    $cot,
+                    $item['loaded_updated_at'] ?? null,
+                    $item,
+                    'proveedor',
+                    $asignacion,
+                    $item['loaded_asignacion_updated_at'] ?? null
+                );
+
+                if ($conflicto !== null) {
+                    $conflictos[] = $conflicto;
+                }
+            }
+
+            if (!empty($conflictos)) {
+                throw new ConcurrenciaCostosException(
+                    'Uno o más viajes fueron modificados por otra sesión después de cargar la pantalla. Recargue para evitar sobrescribir cambios.',
+                    $conflictos
+                );
+            }
+
+            foreach ($items as $item) {
+                if (empty($item['id'])) {
+                    continue;
+                }
+
+                $cot = Cotizaciones::where('id_empresa', $idEmpresa)->lockForUpdate()->findOrFail($item['id']);
                 $asignacion = $cot->DocCotizacion?->Asignaciones;
 
                 if (!$asignacion) {
@@ -2770,6 +2971,10 @@ class CotizacionesService
                 $cot->save();
 
                 $actualizados++;
+                $updatedTimestamps[$cot->id] = [
+                    'updated_at' => $cot->updated_at?->toIso8601String(),
+                    'asignacion_updated_at' => $asignacion->updated_at?->toIso8601String(),
+                ];
             }
 
             return $actualizados;
@@ -2824,11 +3029,30 @@ class CotizacionesService
                 if ($tipoCotizacion === 'Full') {
                     $cotizacion = Cotizaciones::where('referencia_full', $referenciaFull)
                         ->where('jerarquia', $contenedor['jerarquia'] ?? 'Principal')
+                        ->lockForUpdate()
                         ->firstOrFail();
                     $cotId = $cotizacion->id;
                 } else {
                     $cotId = $id;
-                    $cotizacion = Cotizaciones::findOrFail($cotId);
+                    $cotizacion = Cotizaciones::lockForUpdate()->findOrFail($cotId);
+                }
+
+                $docTemp = DocumCotizacion::where('id_cotizacion', $cotId)->first();
+                $asigTemp = $docTemp ? Asignaciones::where('id_contenedor', $docTemp->id)->lockForUpdate()->first() : null;
+                $conflicto = $this->verificarConcurrenciaCotizacion(
+                    $cotizacion,
+                    $data['loaded_updated_at'] ?? null,
+                    $data,
+                    'ambos',
+                    $asigTemp,
+                    $data['loaded_asignacion_updated_at'] ?? null
+                );
+
+                if ($conflicto !== null) {
+                    throw new ConcurrenciaCostosException(
+                        'Este viaje fue modificado en otra sesión después de que abriste esta pantalla. Recarga para ver los valores actuales antes de guardar.',
+                        [$conflicto]
+                    );
                 }
 
                 $contenedorExistente = DocumCotizacion::where('num_contenedor', $numContenedor)

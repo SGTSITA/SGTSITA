@@ -779,28 +779,40 @@ foreach ($cotizacionesCreadas as $cotizacion) {
 
 
 
-        //nueva validacion para evitar concurrencia en edicion ,
-
+        //nueva validacion para evitar concurrencia en edicion (por usuario o por sesión distinta)
         $bloqueado = false;
+        $lockKey = "cotizacion:editing_lock:{$cotizacion->id}";
+        $sessionLock = \Illuminate\Support\Facades\Cache::get($lockKey);
+        $currentSessionId = session()->getId();
 
+        $bloqueadoPorOtroUsuario = $cotizacion->editing_by
+            && $cotizacion->editing_by != auth()->id()
+            && $cotizacion->editing_at
+            && $cotizacion->editing_at->gt(now()->subMinutes(13));
 
-        if (
-            $cotizacion->editing_by &&
-            $cotizacion->editing_by != auth()->id() &&
-            $cotizacion->editing_at &&
-            $cotizacion->editing_at->gt(now()->subMinutes(13))
-        ) {
+        $bloqueadoPorOtraSesion = is_array($sessionLock)
+            && !empty($sessionLock['session_id'])
+            && $sessionLock['session_id'] !== $currentSessionId;
+
+        if ($bloqueadoPorOtroUsuario || $bloqueadoPorOtraSesion) {
             $bloqueado = true;
         } else {
-
             $cotizacion->updateQuietly([
                 'editing_by' => auth()->id(),
                 'editing_at' => now(),
             ]);
+
+            \Illuminate\Support\Facades\Cache::put($lockKey, [
+                'user_id' => auth()->id(),
+                'session_id' => $currentSessionId,
+                'ip' => request()->ip(),
+                'locked_at' => now()->toIso8601String(),
+            ], now()->addMinutes(13));
         }
 
         $costosForm = $this->CostosService->obtenerCostosFormulario($cotizacion);
-        // dd($bloqueado);
+        $loadedUpdatedAt = $cotizacion->updated_at?->toIso8601String();
+        $loadedAsignacionUpdatedAt = $cotizacion->DocCotizacion?->Asignaciones?->updated_at?->toIso8601String();
 
         $categorias = \App\Models\CategoriasGastos::orderBy('categoria')->get();
 
@@ -815,7 +827,9 @@ foreach ($cotizacionesCreadas as $cotizacion) {
             'proveedores',
             'bloqueado',
             'costosForm',
-            'categorias'
+            'categorias',
+            'loadedUpdatedAt',
+            'loadedAsignacionUpdatedAt'
         ));
     }
 
@@ -1645,7 +1659,17 @@ $this->CotizacionesService->procesarDocumento(
                 $request->boolean('retencion_automatica')
             );
 
+            \Illuminate\Support\Facades\Cache::forget("cotizacion:editing_lock:" . (int) $id);
+
             return response()->json($resultado);
+        } catch (\App\Exceptions\ConcurrenciaCostosException $e) {
+            return response()->json([
+                'Titulo' => $e->getTitulo(),
+                'Mensaje' => $e->getMessage(),
+                'TMensaje' => 'warning',
+                'conflict' => true,
+                'conflictos' => $e->getConflictos(),
+            ], 409);
         } catch (\InvalidArgumentException $e) {
             return response()->json([
                 'Titulo' => 'Peso de Contenedor inválido',

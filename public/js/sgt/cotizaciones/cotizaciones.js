@@ -2188,6 +2188,11 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
     formData["observaciones_edo_cuenta"] =
         document.getElementById("observaciones_edo_cuenta")?.value ?? null;
 
+    formData["loaded_updated_at"] =
+        document.getElementById("loaded_updated_at")?.value || null;
+    formData["loaded_asignacion_updated_at"] =
+        document.getElementById("loaded_asignacion_updated_at")?.value || null;
+
     $.ajax({
         url: url,
         type: "post",
@@ -2203,9 +2208,70 @@ $("#cotizacionCreateMultiple").on("submit", async function (e) {
             );
         },
         error: function (xhr) {
+            const resp = xhr?.responseJSON || {};
+            if (xhr?.status === 409 && resp.conflict) {
+                const esc = (v) =>
+                    String(v ?? "")
+                        .replace(/&/g, "&amp;")
+                        .replace(/</g, "&lt;")
+                        .replace(/>/g, "&gt;")
+                        .replace(/"/g, "&quot;");
+                const fmtMoney = (n) =>
+                    "$" +
+                    Number(n || 0).toLocaleString("es-MX", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                    });
+
+                let tablaHtml = "";
+                const conflicto = (resp.conflictos || [])[0] || {};
+                const diffs = conflicto.diferencias || [];
+                if (diffs.length > 0) {
+                    const filasHtml = diffs
+                        .map(
+                            (d) => `<tr>
+                                <td class="text-start fw-semibold">${esc(d.etiqueta)}</td>
+                                <td class="text-end text-success fw-bold">${fmtMoney(d.actual_bd)}</td>
+                                <td class="text-end text-danger">${fmtMoney(d.enviado)}</td>
+                            </tr>`,
+                        )
+                        .join("");
+                    tablaHtml = `<div class="table-responsive mt-3" style="max-height:240px;overflow-y:auto;">
+                        <table class="table table-sm table-bordered mb-0" style="font-size:12px;">
+                            <thead class="table-light">
+                                <tr>
+                                    <th class="text-start">Concepto</th>
+                                    <th class="text-end">En sistema</th>
+                                    <th class="text-end">Tu envío</th>
+                                </tr>
+                            </thead>
+                            <tbody>${filasHtml}</tbody>
+                        </table>
+                    </div>`;
+                }
+
+                Swal.fire({
+                    icon: "warning",
+                    title: resp.Titulo || "Conflicto de concurrencia",
+                    html: `<p class="mb-1">${esc(resp.Mensaje)}</p>${
+                        conflicto.ultima_actualizacion
+                            ? `<small class="text-muted">Última modificación en sistema: <b>${esc(conflicto.ultima_actualizacion)}</b></small>`
+                            : ""
+                    }${tablaHtml}`,
+                    confirmButtonText: "Recargar pantalla",
+                    showCancelButton: true,
+                    cancelButtonText: "Cancelar",
+                }).then((r) => {
+                    if (r.isConfirmed) {
+                        location.reload();
+                    }
+                });
+                return;
+            }
+
             const msg =
-                xhr?.responseJSON?.Mensaje ||
-                xhr?.responseJSON?.message ||
+                resp.Mensaje ||
+                resp.message ||
                 "Ha ocurrido un error, intentelo nuevamente";
             Swal.fire("Error", msg, "error");
         },

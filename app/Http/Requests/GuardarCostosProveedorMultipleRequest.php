@@ -29,6 +29,8 @@ class GuardarCostosProveedorMultipleRequest extends FormRequest
             'filas.*.iva_proveedor' => ['nullable'],
             'filas.*.retencion_proveedor' => ['nullable'],
             'filas.*.total_proveedor' => ['nullable'],
+            'filas.*.loaded_updated_at' => ['nullable', 'string'],
+            'filas.*.loaded_asignacion_updated_at' => ['nullable', 'string'],
         ];
     }
 
