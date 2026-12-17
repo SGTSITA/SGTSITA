@@ -56,8 +56,12 @@
                          {{-- Monto --}}
                          <div class="col-md-6">
                              <label class="form-label">Monto *</label>
-                             <input type="number" step="0.01" min="0.01" name="monto" class="form-control"
-                                 required>
+                             <div class="input-group">
+                                 <span class="input-group-text">$</span>
+                                 <input type="text" inputmode="decimal" autocomplete="off" name="monto"
+                                     id="transferenciaMontoInput" class="form-control js-monto-decimal"
+                                     placeholder="0.00" required>
+                             </div>
                          </div>
 
                          {{-- Fecha de aplicación --}}
@@ -86,3 +90,54 @@
          </div>
      </div>
  </div>
+
+ <script>
+     (function() {
+         function limpiarMontoDecimal(valor) {
+             let s = String(valor || '').replace(/[^0-9.]/g, '');
+             const partes = s.split('.');
+             if (partes.length > 2) {
+                 s = partes[0] + '.' + partes.slice(1).join('');
+             }
+             if (partes.length >= 2) {
+                 s = partes[0] + '.' + partes[1].slice(0, 2);
+             }
+             return s;
+         }
+
+         function formatearMontoDosDecimales(valor) {
+             const limpio = limpiarMontoDecimal(String(valor || '').replace(/,/g, ''));
+             if (!limpio || limpio === '.') return '';
+             const num = parseFloat(limpio);
+             if (isNaN(num)) return '';
+             return num.toLocaleString('en-US', {
+                 minimumFractionDigits: 2,
+                 maximumFractionDigits: 2
+             });
+         }
+
+         document.addEventListener('input', function(e) {
+             if (!e.target.classList || !e.target.classList.contains('js-monto-decimal')) return;
+             const raw = e.target.value.replace(/,/g, '');
+             const limpio = limpiarMontoDecimal(raw);
+             if (raw !== limpio) {
+                 e.target.value = limpio;
+             }
+         });
+
+         document.addEventListener('focusin', function(e) {
+             if (!e.target.classList || !e.target.classList.contains('js-monto-decimal')) return;
+             if (e.target.value) {
+                 e.target.value = e.target.value.replace(/,/g, '');
+             }
+         });
+
+         document.addEventListener('focusout', function(e) {
+             if (!e.target.classList || !e.target.classList.contains('js-monto-decimal')) return;
+             const formateado = formatearMontoDosDecimales(e.target.value);
+             if (formateado !== '') {
+                 e.target.value = formateado;
+             }
+         });
+     })();
+ </script>

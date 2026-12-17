@@ -9,6 +9,7 @@ use App\Dto\ApiResponse;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 
+
 trait GlobalGpsTrait
 {
     public static function generateSignature($secretKey, $timestamp)
@@ -247,7 +248,7 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
             $lockKey = 'gps:globalgps:lock:' . md5($auth['apiid'] . '|' . $auth['key']);
 
             $attempts = 0;
-            while (\Cache::has($lockKey) && $attempts < 10) {
+            while (Cache::has($lockKey) && $attempts < 10) {
                 usleep(500000);
                 $attempts++;
             }
@@ -265,7 +266,7 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
                 continue;
             }
 
-            \Cache::put($lockKey, true, 20);
+            Cache::put($lockKey, true, 20);
 
             try {
                 $timestamp = time();
@@ -315,7 +316,7 @@ public static function getManyByCredentialGroups(array $gruposGlobal): array
                 ]);
                 $tokens[$index] = null;
             } finally {
-                \Cache::forget($lockKey);
+                Cache::forget($lockKey);
             }
 
             usleep(250000);
@@ -960,8 +961,8 @@ public static function getDeviceRealTimeLocation($imei, $apikey, $idUs)
 
 private static function getStoredToken(string $cacheKey): ?string
 {
-    if (\Cache::has($cacheKey)) {
-        return \Cache::get($cacheKey);
+    if (Cache::has($cacheKey)) {
+        return Cache::get($cacheKey);
     }
 
     $filePath = storage_path('app/gps_tokens.json');
@@ -970,7 +971,7 @@ private static function getStoredToken(string $cacheKey): ?string
         if (is_array($data) && isset($data[$cacheKey])) {
             $item = $data[$cacheKey];
             if (isset($item['token'], $item['expires_at']) && time() < $item['expires_at']) {
-                \Cache::put($cacheKey, $item['token'], now()->addMinutes(115));
+                Cache::put($cacheKey, $item['token'], now()->addMinutes(115));
                 return $item['token'];
             }
         }
@@ -980,7 +981,7 @@ private static function getStoredToken(string $cacheKey): ?string
 
 private static function storeToken(string $cacheKey, string $token): void
 {
-    \Cache::put($cacheKey, $token, now()->addMinutes(115));
+    Cache::put($cacheKey, $token, now()->addMinutes(115));
 
     $filePath = storage_path('app/gps_tokens.json');
     $data = [];
