@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\ConcurrenciaCostosException;
 use App\Exports\CostosMultipleExport;
 use App\Http\Requests\GuardarCostosCotizacionMultipleRequest;
 use App\Http\Requests\GuardarCostosProveedorMultipleRequest;
@@ -134,15 +135,27 @@ class CotizacionesCostosMultipleController extends Controller
     {
         $idEmpresa = (int) auth()->user()->id_empresa;
         $filas = $request->validated()['filas'];
+        $updatedTimestamps = [];
 
-        $actualizados = $this->cotizacionesService->guardarCostosCotizacionMultiple($filas, $idEmpresa);
+        try {
+            $actualizados = $this->cotizacionesService->guardarCostosCotizacionMultiple($filas, $idEmpresa, $updatedTimestamps);
 
-        return response()->json([
-            'TMensaje' => 'success',
-            'Titulo' => 'Costos de Cotización Guardados',
-            'Mensaje' => "Se guardaron exitosamente los costos de {$actualizados} viaje(s) en seguimiento y se actualizó la provisión contable (CxC).",
-            'actualizados' => $actualizados,
-        ]);
+            return response()->json([
+                'TMensaje' => 'success',
+                'Titulo' => 'Costos de Cotización Guardados',
+                'Mensaje' => "Se guardaron exitosamente los costos de {$actualizados} viaje(s) en seguimiento y se actualizó la provisión contable (CxC).",
+                'actualizados' => $actualizados,
+                'updated_timestamps' => $updatedTimestamps,
+            ]);
+        } catch (ConcurrenciaCostosException $e) {
+            return response()->json([
+                'TMensaje' => 'warning',
+                'conflict' => true,
+                'Titulo' => $e->getTitulo(),
+                'Mensaje' => $e->getMessage(),
+                'conflictos' => $e->getConflictos(),
+            ], 409);
+        }
     }
 
     /**
@@ -155,15 +168,27 @@ class CotizacionesCostosMultipleController extends Controller
     {
         $idEmpresa = (int) auth()->user()->id_empresa;
         $filas = $request->validated()['filas'];
+        $updatedTimestamps = [];
 
-        $actualizados = $this->cotizacionesService->guardarCostosProveedorMultiple($filas, $idEmpresa);
+        try {
+            $actualizados = $this->cotizacionesService->guardarCostosProveedorMultiple($filas, $idEmpresa, $updatedTimestamps);
 
-        return response()->json([
-            'TMensaje' => 'success',
-            'Titulo' => 'Costos de Proveedor Guardados',
-            'Mensaje' => "Se actualizaron directamente los costos de {$actualizados} asignación(es) de proveedor.",
-            'actualizados' => $actualizados,
-        ]);
+            return response()->json([
+                'TMensaje' => 'success',
+                'Titulo' => 'Costos de Proveedor Guardados',
+                'Mensaje' => "Se actualizaron directamente los costos de {$actualizados} asignación(es) de proveedor.",
+                'actualizados' => $actualizados,
+                'updated_timestamps' => $updatedTimestamps,
+            ]);
+        } catch (ConcurrenciaCostosException $e) {
+            return response()->json([
+                'TMensaje' => 'warning',
+                'conflict' => true,
+                'Titulo' => $e->getTitulo(),
+                'Mensaje' => $e->getMessage(),
+                'conflictos' => $e->getConflictos(),
+            ], 409);
+        }
     }
 
     /**

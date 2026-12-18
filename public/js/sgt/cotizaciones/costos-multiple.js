@@ -1031,7 +1031,13 @@ document.addEventListener("DOMContentLoaded", function () {
         if (filasModificadasCot.size === 0) return { success: true, count: 0 };
 
         const todasLasFilas = (dataCotizacionOriginal && dataCotizacionOriginal.length > 0) ? dataCotizacionOriginal : dataCotizacion;
-        const filas = todasLasFilas.filter(r => r && r.id && filasModificadasCot.has(r.id));
+        const filas = todasLasFilas
+            .filter(r => r && r.id && filasModificadasCot.has(r.id))
+            .map(r => ({
+                ...r,
+                loaded_updated_at: r.updated_at || null,
+                loaded_asignacion_updated_at: r.asignacion_updated_at || null,
+            }));
 
         if (filas.length === 0) return { success: true, count: 0 };
 
@@ -1056,7 +1062,15 @@ document.addEventListener("DOMContentLoaded", function () {
 
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.TMensaje !== "success") {
-            throw new Error(data.Mensaje || `Error al guardar cotizaciones (código ${res.status})`);
+            const err = new Error(data.Mensaje || `Error al guardar cotizaciones (código ${res.status})`);
+            if (res.status === 409 && data.conflict) {
+                err.conflictData = data;
+            }
+            throw err;
+        }
+
+        if (data.updated_timestamps) {
+            actualizarTimestampsEnMemoria(data.updated_timestamps);
         }
 
         filasModificadasCot.clear();
@@ -1068,7 +1082,13 @@ document.addEventListener("DOMContentLoaded", function () {
         if (filasModificadasProv.size === 0) return { success: true, count: 0 };
 
         const todasLasFilas = (dataProveedorOriginal && dataProveedorOriginal.length > 0) ? dataProveedorOriginal : dataProveedor;
-        const filas = todasLasFilas.filter(r => r && r.id && filasModificadasProv.has(r.id));
+        const filas = todasLasFilas
+            .filter(r => r && r.id && filasModificadasProv.has(r.id))
+            .map(r => ({
+                ...r,
+                loaded_updated_at: r.updated_at || null,
+                loaded_asignacion_updated_at: r.asignacion_updated_at || null,
+            }));
 
         if (filas.length === 0) return { success: true, count: 0 };
 
@@ -1085,12 +1105,93 @@ document.addEventListener("DOMContentLoaded", function () {
 
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.TMensaje !== "success") {
-            throw new Error(data.Mensaje || `Error al guardar costos de proveedor (código ${res.status})`);
+            const err = new Error(data.Mensaje || `Error al guardar costos de proveedor (código ${res.status})`);
+            if (res.status === 409 && data.conflict) {
+                err.conflictData = data;
+            }
+            throw err;
+        }
+
+        if (data.updated_timestamps) {
+            actualizarTimestampsEnMemoria(data.updated_timestamps);
         }
 
         filasModificadasProv.clear();
         marcarCambiosProveedor(false);
         return { success: true, count: filas.length, mensaje: data.Mensaje || "Costos de proveedor actualizados." };
+    }
+
+    function actualizarTimestampsEnMemoria(mapTimestamps) {
+        [dataCotizacionOriginal, dataCotizacion, dataProveedorOriginal, dataProveedor].forEach((arr) => {
+            if (!Array.isArray(arr)) return;
+            arr.forEach((row) => {
+                if (row && row.id && mapTimestamps[row.id]) {
+                    if (mapTimestamps[row.id].updated_at) {
+                        row.updated_at = mapTimestamps[row.id].updated_at;
+                    }
+                    if (mapTimestamps[row.id].asignacion_updated_at) {
+                        row.asignacion_updated_at = mapTimestamps[row.id].asignacion_updated_at;
+                    }
+                }
+            });
+        });
+    }
+
+    function mostrarErrorOGuardadoConcurrencia(err, fallbackTitle) {
+        const cData = err?.conflictData;
+        if (!cData) {
+            Swal.fire({
+                icon: "error",
+                title: fallbackTitle,
+                text: err?.message || "Ocurrió un error inesperado al procesar el guardado."
+            });
+            return;
+        }
+
+        const esc = (v) => String(v ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+        const fmt = (n) => "$" + Number(n || 0).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+        let htmlBloques = "";
+        (cData.conflictos || []).forEach((c) => {
+            const filasDiff = (c.diferencias || []).map((d) => `
+                <tr>
+                    <td class="text-start">${esc(d.etiqueta)}</td>
+                    <td class="text-end text-success fw-bold">${fmt(d.actual_bd)}</td>
+                    <td class="text-end text-danger">${fmt(d.enviado)}</td>
+                </tr>
+            `).join("");
+
+            htmlBloques += `
+                <div class="text-start mb-2 border rounded p-2 bg-light">
+                    <div class="fw-bold text-dark">${esc(c.contenedor)} <small class="text-muted fw-normal">(${esc(c.ultima_actualizacion || "")})</small></div>
+                    ${filasDiff ? `<table class="table table-sm table-bordered mt-1 mb-0 bg-white" style="font-size:11px;">
+                        <thead><tr><th>Concepto</th><th class="text-end">En sistema</th><th class="text-end">Tu envío</th></tr></thead>
+                        <tbody>${filasDiff}</tbody>
+                    </table>` : `<small class="text-muted">Modificado recientemente en otra sesión/pestaña.</small>`}
+                </div>
+            `;
+        });
+
+        Swal.fire({
+            icon: "warning",
+            title: cData.Titulo || "Conflicto de concurrencia",
+            html: `<p class="mb-2">${esc(cData.Mensaje)}</p><div style="max-height:260px;overflow-y:auto;">${htmlBloques}</div>`,
+            confirmButtonText: "Recargar datos",
+            showCancelButton: true,
+            cancelButtonText: "Cerrar"
+        }).then((r) => {
+            if (r.isConfirmed) {
+                filasModificadasCot.clear();
+                filasModificadasProv.clear();
+                marcarCambiosCotizacion(false);
+                marcarCambiosProveedor(false);
+                consultarDatos();
+            }
+        });
     }
 
     // ==========================================
@@ -1143,11 +1244,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 });
             } catch (err) {
                 console.error("Error al guardar cotizaciones:", err);
-                Swal.fire({
-                    icon: "error",
-                    title: "Error al guardar",
-                    text: err.message || "Ocurrió un error inesperado al procesar el guardado."
-                });
+                mostrarErrorOGuardadoConcurrencia(err, "Error al guardar");
             } finally {
                 btnGuardarCotizacion.disabled = filasModificadasCot.size === 0;
                 btnGuardarCotizacion.innerHTML = '<i class="fas fa-save me-1"></i> Guardar Costos Cotización';
@@ -1205,11 +1302,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 });
             } catch (err) {
                 console.error("Error al guardar proveedor:", err);
-                Swal.fire({
-                    icon: "error",
-                    title: "Error al guardar",
-                    text: err.message || "Ocurrió un error inesperado al procesar el guardado."
-                });
+                mostrarErrorOGuardadoConcurrencia(err, "Error al guardar");
             } finally {
                 btnGuardarProveedor.disabled = filasModificadasProv.size === 0;
                 btnGuardarProveedor.innerHTML = '<i class="fas fa-save me-1"></i> Guardar Costos Proveedor';
@@ -1267,11 +1360,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 consultarDatos();
             } catch (err) {
                 console.error("Error al guardar todo:", err);
-                Swal.fire({
-                    icon: "error",
-                    title: "Error al guardar todo",
-                    text: err.message || "Ocurrió un error inesperado al procesar el guardado conjunto."
-                });
+                mostrarErrorOGuardadoConcurrencia(err, "Error al guardar todo");
             } finally {
                 btnGuardarTodo.disabled = false;
                 btnGuardarTodo.innerHTML = '<i class="fas fa-save fs-6"></i> <span>Guardar Todo (Ambas Pestañas)</span> <span class="badge bg-white text-success font-weight-bold" id="badgeTotalCambiosAmbos">0</span>';

@@ -14,6 +14,7 @@ use App\Traits\NaanixGPSTrait;
 use App\Traits\SISGPSTrait;
 use App\Traits\SkyAngelGpsTrait;
 use App\Traits\TelcelGpsTrait;
+use App\Traits\SitrackGpsTrait;
 use App\Traits\WialonGpsTrait;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
@@ -545,6 +546,17 @@ class GpsAdminService
                     'payload' => $resp->data ?? [],
                 ];
 
+            case GpsCompany::IDENTIFIER_SITRACK:
+                $username = $credenciales['username'] ?? ($credenciales['user'] ?? ($credenciales['email'] ?? null));
+                $password = $credenciales['password'] ?? null;
+                $resp = SitrackGpsTrait::validarCredenciales($username, $password);
+                return [
+                    'success' => (bool) $resp->success,
+                    'status'  => $resp->status ?? ($resp->success ? 200 : 401),
+                    'message' => $resp->message ?? '',
+                    'payload' => $resp->data ?? [],
+                ];
+
             case GpsCompany::IDENTIFIER_SKYANGEL:
                 $token = SkyAngelGpsTrait::getAccessToken(
                     $credenciales['email'] ?? null,
@@ -717,6 +729,21 @@ class GpsAdminService
                 return ['vigente' => false, 'detalle' => 'Credenciales incompletas'];
             }
             $ck = 'gps:telcel:session:' . md5($u . '|' . md5($p));
+            return Cache::has($ck)
+                ? ['vigente' => true, 'detalle' => 'Sesión activa en caché']
+                : ['vigente' => false, 'detalle' => 'Sin sesión en caché'];
+        }
+
+        if ($identifier === GpsCompany::IDENTIFIER_SITRACK) {
+            $u = strtolower(trim((string) ($credenciales['username'] ?? ($credenciales['user'] ?? ($credenciales['email'] ?? '')))));
+            $p = (string) ($credenciales['password'] ?? '');
+            if ($u === '' || $p === '') {
+                return ['vigente' => false, 'detalle' => 'Credenciales incompletas'];
+            }
+            if (strtolower((string) config('services.SitrackGps.auth_mode', 'session')) === 'basic') {
+                return ['vigente' => true, 'detalle' => 'Basic HTTPS (sin sesión)'];
+            }
+            $ck = 'gps:sitrack:session:' . md5($u . '|' . md5($p));
             return Cache::has($ck)
                 ? ['vigente' => true, 'detalle' => 'Sesión activa en caché']
                 : ['vigente' => false, 'detalle' => 'Sin sesión en caché'];

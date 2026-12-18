@@ -20,6 +20,7 @@ class GpsCompany extends Model
     public const IDENTIFIER_SIS_NAANIX = 'sis_naanix';
     public const IDENTIFIER_SKYANGEL   = 'skyangel_gps';
     public const IDENTIFIER_TELCEL     = 'telcel_gps';
+    public const IDENTIFIER_SITRACK    = 'sitrack_gps';
 
     public const IDENTIFIERS = [
         self::IDENTIFIER_GLOBAL,
@@ -31,6 +32,7 @@ class GpsCompany extends Model
         self::IDENTIFIER_SIS_NAANIX,
         self::IDENTIFIER_SKYANGEL,
         self::IDENTIFIER_TELCEL,
+        self::IDENTIFIER_SITRACK,
     ];
 
     protected $table = 'gps_company';
@@ -66,6 +68,10 @@ class GpsCompany extends Model
 
             if (str_contains($raw, '3dtracking.net') || str_contains($raw, 'tecnologistik') || str_contains($raw, 'telcel')) {
                 return self::IDENTIFIER_TELCEL;
+            }
+
+            if (str_contains($raw, 'sitrack.com') || str_contains($raw, 'sitrack')) {
+                return self::IDENTIFIER_SITRACK;
             }
 
             if (str_contains($raw, 'open.iopgps.com')) {

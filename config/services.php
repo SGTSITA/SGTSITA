@@ -96,4 +96,12 @@ return [
         'verify_ssl'   => env('TELCEL_GPS_VERIFY_SSL', true),
         'last_minutes' => env('TELCEL_GPS_LAST_MINUTES', 30),
     ],
+
+    'SitrackGps' => [
+        'url_base'   => env('SITRACK_GPS_URL', 'https://externalappgw.mx.sitrack.com'),
+        'auth_mode'  => env('SITRACK_GPS_AUTH_MODE', 'session'),
+        'timeout'    => env('SITRACK_GPS_TIMEOUT', 10),
+        'verify_ssl' => env('SITRACK_GPS_VERIFY_SSL', true),
+        'cache_ttl'  => env('SITRACK_GPS_CACHE_TTL', 30),
+    ],
 ];
