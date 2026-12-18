@@ -112,6 +112,12 @@ const gridOptions = {
         mode: "multiRow",
         headerCheckbox: true,
     },
+    onSelectionChanged: (event) => {
+        const btnDocs = document.getElementById("btnVerDocumentosSolicitud");
+        if (!btnDocs) return;
+        const rows = event.api.getSelectedRows();
+        btnDocs.disabled = rows.length !== 1;
+    },
     rowData: [],
 
     columnDefs: [
@@ -191,6 +197,30 @@ function assignEmpresa(_IdContenedor) {
     const bootstrapModal = new bootstrap.Modal(modalElement);
     bootstrapModal.show();
     IdContenedor = _IdContenedor;
+}
+
+function verDocumentosSolicitud() {
+    const rows = apiGrid.getSelectedRows();
+    if (!rows || rows.length !== 1) {
+        Swal.fire(
+            "Seleccione un contenedor",
+            "Seleccione exactamente 1 contenedor de la lista para ver sus documentos.",
+            "warning",
+        );
+        return;
+    }
+
+    const id = rows[0].IdContenedor;
+    if (!id) {
+        Swal.fire(
+            "Contenedor sin identificador",
+            "No se pudo determinar el identificador de la solicitud seleccionada.",
+            "error",
+        );
+        return;
+    }
+
+    window.location.href = `/cotizaciones/solicitudes/${encodeURIComponent(id)}/documentos`;
 }
 
 function asignarContenedores() {

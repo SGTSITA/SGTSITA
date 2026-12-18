@@ -6,9 +6,17 @@
 
 @section('content')
     <div class="card">
-        <div class="card-header">
-            <h5 class="card-title">Solicitudes por asignar</h5>
-            <div class="card-toolbar"></div>
+        <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h5 class="card-title mb-0">Solicitudes por asignar</h5>
+            <div class="card-toolbar">
+                @can('documentos-solic-entrantes')
+                    <button type="button" id="btnVerDocumentosSolicitud" class="btn btn-sm btn-primary mb-0"
+                        onclick="verDocumentosSolicitud()" disabled
+                        title="Seleccione 1 contenedor para consultar sus documentos">
+                        <i class="fas fa-folder-open me-1"></i> Ver Documentos
+                    </button>
+                @endcan
+            </div>
         </div>
         <div class="card-body">
             <div class="row">
