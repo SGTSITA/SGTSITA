@@ -29,6 +29,8 @@ class GuardarCostosCotizacionMultipleRequest extends FormRequest
             'filas.*.iva' => ['nullable'],
             'filas.*.retencion' => ['nullable'],
             'filas.*.total' => ['nullable'],
+            'filas.*.loaded_updated_at' => ['nullable', 'string'],
+            'filas.*.loaded_asignacion_updated_at' => ['nullable', 'string'],
         ];
     }
 

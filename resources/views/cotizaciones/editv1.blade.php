@@ -195,6 +195,8 @@
                             role="form">
                             @csrf
                             <input type="hidden" name="_method" value="PATCH" />
+                            <input type="hidden" id="loaded_updated_at" name="loaded_updated_at" value="{{ $loadedUpdatedAt ?? '' }}" />
+                            <input type="hidden" id="loaded_asignacion_updated_at" name="loaded_asignacion_updated_at" value="{{ $loadedAsignacionUpdatedAt ?? '' }}" />
 
                             <div class="tab-content" id="nav-tabContent">
                                 <div class="tab-pane fade show active" id="nav-cotizacion" role="tabpanel"

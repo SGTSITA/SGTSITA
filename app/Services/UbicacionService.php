@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Log;
 use App\Traits\SISGPSTrait as SISGPSTrait;
 use App\Traits\NaanixGPSTrait as NaanixGPSTrait;
 use App\Traits\TelcelGpsTrait;
+use App\Traits\SitrackGpsTrait;
 
 class UbicacionService
 {
@@ -699,6 +700,10 @@ private function consultarGpsPorGrupos(array $grupos): array
 
             case GpsCompany::IDENTIFIER_TELCEL:
                 $resultados = array_merge($resultados, $this->consultarTelcelGrupo($items, $credenciales));
+                break;
+
+            case GpsCompany::IDENTIFIER_SITRACK:
+                $resultados = array_merge($resultados, $this->consultarSitrackGrupo($items, $credenciales));
                 break;
         }
     }
@@ -1581,6 +1586,150 @@ private function consultarTelcelGrupo(array $items, array $credenciales): array
 
     return $resultados;
 }
+
+private function consultarSitrackGrupo(array $items, array $credenciales): array
+{
+    $resultados = [];
+    $inicio = microtime(true);
+
+    $username = $credenciales['username'] ?? ($credenciales['user'] ?? ($credenciales['email'] ?? null));
+    $password = $credenciales['password'] ?? null;
+
+    try {
+        $posicionesResp = SitrackGpsTrait::getLatestReports($username, $password);
+
+        if (!$posicionesResp->success) {
+            foreach ($items as $item) {
+                $resultados[] = $this->formatearResultadoGps($item, [
+                    'ubicacion' => [
+                        'lat'        => 0,
+                        'lng'        => 0,
+                        'velocidad'  => null,
+                        'imei'       => $item['imei'] ?? null,
+                        'deviceName' => null,
+                        'mcType'     => null,
+                        'datac'      => $posicionesResp->data ?? null,
+                        'esDatoEmp'  => $item['esDatoEmp'] ?? null,
+                        'tipoEquipo' => $item['TipoEquipo'] ?? null,
+                    ],
+                    'tipogps'         => 'Sitrack GPS',
+                    'status'          => false,
+                    'messageAp'       => $posicionesResp->message ?: 'Error al consultar Sitrack GPS',
+                    'tiemporespuesta' => round((microtime(true) - $inicio) * 1000, 2),
+                ]);
+            }
+
+            return $resultados;
+        }
+
+        $porDeviceId = [];
+        $porAssetId = [];
+        $porHolderId = [];
+        $porAssetName = [];
+
+        foreach ($posicionesResp->data as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $parsed = SitrackGpsTrait::extractPositionData($entry);
+            if ($parsed['deviceId'] !== '') {
+                $porDeviceId[SitrackGpsTrait::normalizeSitrackKey($parsed['deviceId'])] = $entry;
+            }
+            if ($parsed['assetId'] !== '') {
+                $porAssetId[SitrackGpsTrait::normalizeSitrackKey($parsed['assetId'])] = $entry;
+            }
+            if ($parsed['holderId'] !== '') {
+                $porHolderId[SitrackGpsTrait::normalizeSitrackKey($parsed['holderId'])] = $entry;
+            }
+            if ($parsed['assetName'] !== '') {
+                $porAssetName[SitrackGpsTrait::normalizeSitrackKey($parsed['assetName'])] = $entry;
+            }
+        }
+
+        foreach ($items as $item) {
+            $imeiKey = SitrackGpsTrait::normalizeSitrackKey((string) ($item['imei'] ?? ''));
+            $placasKey = SitrackGpsTrait::normalizeSitrackKey((string) ($item['placas'] ?? ''));
+            $equipoKey = SitrackGpsTrait::normalizeSitrackKey((string) ($item['equipo'] ?? ''));
+
+            $candidatos = array_values(array_unique(array_filter([$imeiKey, $placasKey, $equipoKey])));
+            $entry = null;
+
+            foreach ($candidatos as $key) {
+                $entry = $porDeviceId[$key]
+                    ?? $porAssetId[$key]
+                    ?? $porHolderId[$key]
+                    ?? $porAssetName[$key]
+                    ?? null;
+                if ($entry !== null) {
+                    break;
+                }
+            }
+
+            if ($entry) {
+                $p = SitrackGpsTrait::extractPositionData($entry);
+                $deviceName = $p['assetName'] !== ''
+                    ? $p['assetName']
+                    : ($p['assetId'] !== '' ? $p['assetId'] : 'Sitrack GPS');
+
+                $ubicacion = [
+                    'lat'        => $p['lat'],
+                    'lng'        => $p['lng'],
+                    'velocidad'  => $p['velocidad'],
+                    'imei'       => $p['deviceId'] !== '' ? $p['deviceId'] : ($item['imei'] ?? null),
+                    'deviceName' => $deviceName,
+                    'mcType'     => $p['heading'],
+                    'timestamp'  => $p['timestamp'],
+                    'address'    => $p['address'],
+                    'datac'      => $entry,
+                    'esDatoEmp'  => $item['esDatoEmp'] ?? null,
+                    'tipoEquipo' => $item['TipoEquipo'] ?? null,
+                ];
+
+                $status = $p['positionReliable'] && (floatval($ubicacion['lat']) != 0 && floatval($ubicacion['lng']) != 0);
+                $messageAp = $status
+                    ? 'Sin error'
+                    : (!$p['positionReliable']
+                        ? 'Posición GPS no confiable (gpsValidity >= 90)'
+                        : 'Sin ubicación para mostrar');
+
+                $resultados[] = $this->formatearResultadoGps($item, [
+                    'ubicacion'       => $ubicacion,
+                    'tipogps'         => 'Sitrack GPS',
+                    'status'          => $status,
+                    'messageAp'       => $messageAp,
+                    'tiemporespuesta' => round((microtime(true) - $inicio) * 1000, 2),
+                ]);
+            } else {
+                $resultados[] = $this->formatearResultadoGps($item, [
+                    'ubicacion' => [
+                        'lat'        => 0,
+                        'lng'        => 0,
+                        'velocidad'  => null,
+                        'imei'       => $item['imei'] ?? null,
+                        'deviceName' => null,
+                        'mcType'     => null,
+                        'datac'      => [],
+                        'esDatoEmp'  => $item['esDatoEmp'] ?? null,
+                        'tipoEquipo' => $item['TipoEquipo'] ?? null,
+                    ],
+                    'tipogps'         => 'Sitrack GPS',
+                    'status'          => false,
+                    'messageAp'       => 'Sin ubicación para mostrar',
+                    'tiemporespuesta' => round((microtime(true) - $inicio) * 1000, 2),
+                ]);
+            }
+        }
+    } catch (\Throwable $e) {
+        foreach ($items as $item) {
+            $resultados[] = $this->formatearResultadoGps(
+                $item,
+                $this->gpsErrorResponse($item, 'Sitrack GPS', $e, $inicio)
+            );
+        }
+    }
+
+    return $resultados;
+}
 private function gpsErrorResponse(array $item, string $nombreGps, \Throwable $e, float $inicio): array
 {
     return [
@@ -2014,6 +2163,34 @@ if ($ubicacionApi) {
                 }
 
                 $tipoGpsresponse = "Telcel GPS";
+
+            break;
+
+            case GpsCompany::IDENTIFIER_SITRACK:
+
+                $resSitrack = $this->consultarSitrackGrupo([
+                    [
+                        'contenedor'     => null,
+                        'contenedorB'    => null,
+                        'imei'           => $imei,
+                        'id_contenendor' => null,
+                        'tipoGps'        => $tipoGps,
+                        'credenciales'   => $credenciales,
+                        'placas'         => $placas,
+                        'TipoEquipo'     => $TipoEquipo,
+                        'esDatoEmp'      => $esDatoEmp,
+                        'equipo'         => $placas,
+                        'value'          => null,
+                        'gps_company_id' => null,
+                    ],
+                ], $credenciales);
+
+                if (!empty($resSitrack[0]['ubicacion'])) {
+                    $ubicacion = $resSitrack[0]['ubicacion'];
+                    $messageError = $resSitrack[0]['messageAp'] ?? $messageError;
+                }
+
+                $tipoGpsresponse = "Sitrack GPS";
 
             break;
 

@@ -18,6 +18,7 @@ use App\Traits\GlobalGpsTrait;
 use App\Traits\SISGPSTrait;
 use App\Traits\NaanixGPSTrait;
 use App\Traits\TelcelGpsTrait;
+use App\Traits\SitrackGpsTrait;
 use App\Traits\SkyAngelGpsTrait as SkyAngel;
 use App\Models\Equipo;
 use App\Models\Proveedor;
@@ -311,6 +312,20 @@ class GpsCompanyController extends Controller
                     : false;
                 if (!$responseTelcel->success) {
                     $mensajeError = $responseTelcel->message;
+                }
+                break;
+
+            case GpsCompany::IDENTIFIER_SITRACK: // Sitrack GPS (API v2 Polling)
+                $username = $credenciales['username'] ?? ($credenciales['user'] ?? ($credenciales['email'] ?? null));
+                $password = $credenciales['password'] ?? null;
+
+                $responseSitrack = SitrackGpsTrait::validarCredenciales($username, $password);
+                $resp = $responseSitrack;
+                $token = $responseSitrack->success
+                    ? ($responseSitrack->data['sessionId'] ?? true)
+                    : false;
+                if (!$responseSitrack->success) {
+                    $mensajeError = $responseSitrack->message;
                 }
                 break;
 
@@ -712,6 +727,15 @@ class GpsCompanyController extends Controller
                     $responseTelcel = TelcelGpsTrait::validarCredenciales($username, $password);
                     $resp = $responseTelcel;
                     $token = $responseTelcel->success;
+                    break;
+
+                case GpsCompany::IDENTIFIER_SITRACK: // Sitrack GPS (API v2 Polling)
+                    $username = $credenciales['username'] ?? ($credenciales['user'] ?? ($credenciales['email'] ?? null));
+                    $password = $credenciales['password'] ?? null;
+
+                    $responseSitrack = SitrackGpsTrait::validarCredenciales($username, $password);
+                    $resp = $responseSitrack;
+                    $token = $responseSitrack->success;
                     break;
 
                 default:
