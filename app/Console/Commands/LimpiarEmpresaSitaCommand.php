@@ -245,19 +245,43 @@ class LimpiarEmpresaSitaCommand extends Command
                 DB::table('estado_cuenta')->whereIn('id', $estadoCuentaIds)->delete();
             }
 
-            // 4. Bitácoras, viáticos, dinero de viaje y asignaciones
-            if (!empty($documIds)) {
-                DineroContenedor::whereIn('id_contenedor', $documIds)->delete();
-                ViaticosOperador::whereIn('id_cotizacion', $documIds)->delete();
-            }
-            if (!empty($cotizacionIds)) {
-                ViaticosOperador::whereIn('id_cotizacion', $cotizacionIds)->delete();
-                GastosOperadores::whereIn('id_cotizacion', $cotizacionIds)->delete();
-            }
+            // 4. Bitácoras, viáticos, comprobantes, dinero de viaje y asignaciones
             if (!empty($asignacionIds)) {
+                $tablasHijasAsig = [
+                    'comprobantes_gastos'        => 'id_asignacion',
+                    'banco_dinero_operadores'    => 'id_asignacion',
+                    'coordenadas'                => 'id_asignacion',
+                    'bitacora_viajes_operadores' => 'id_asignacion',
+                    'gastos_operadores'          => 'id_asignacion',
+                ];
+                foreach ($tablasHijasAsig as $tabla => $columna) {
+                    if (Schema::hasTable($tabla) && Schema::hasColumn($tabla, $columna)) {
+                        DB::table($tabla)->whereIn($columna, $asignacionIds)->delete();
+                    }
+                }
                 BitacoraViajeOperador::whereIn('id_asignacion', $asignacionIds)->delete();
                 GastosOperadores::whereIn('id_asignacion', $asignacionIds)->delete();
                 Asignaciones::whereIn('id', $asignacionIds)->delete();
+            }
+
+            if (!empty($documIds)) {
+                DineroContenedor::whereIn('id_contenedor', $documIds)->delete();
+                ViaticosOperador::whereIn('id_cotizacion', $documIds)->delete();
+                $tablasHijasDoc = [
+                    'docum_cotizacion_accesos' => 'documento_id',
+                    'gasto_recuperaciones'     => 'docum_cotizacion_id',
+                    'liquidacion_contenedor'   => 'id_contenedor',
+                ];
+                foreach ($tablasHijasDoc as $tabla => $columna) {
+                    if (Schema::hasTable($tabla) && Schema::hasColumn($tabla, $columna)) {
+                        DB::table($tabla)->whereIn($columna, $documIds)->delete();
+                    }
+                }
+            }
+
+            if (!empty($cotizacionIds)) {
+                ViaticosOperador::whereIn('id_cotizacion', $cotizacionIds)->delete();
+                GastosOperadores::whereIn('id_cotizacion', $cotizacionIds)->delete();
             }
 
             // 5. Viajes, tablas hijas de cotizaciones, contenedores y cotizaciones
@@ -282,9 +306,12 @@ class LimpiarEmpresaSitaCommand extends Command
                 }
 
                 $tablasHijasCot = [
+                    'viaticos_operadores'           => 'id_cotizacion',
+                    'gasto_recuperaciones'          => 'cotizacion_id',
                     'bitacora_cotizaciones_estatus' => 'cotizaciones_id',
                     'coordenadas'                   => 'id_cotizacion',
                     'gastos_extras'                 => 'id_cotizacion',
+                    'gastos_operadores'             => 'id_cotizacion',
                     'banco_dinero_operadores'       => 'id_cotizacion',
                     'planeacion'                    => 'id_cotizacion',
                 ];
@@ -302,8 +329,35 @@ class LimpiarEmpresaSitaCommand extends Command
                 Cotizaciones::whereIn('id', $cotizacionIds)->delete();
             }
 
-            // 6. Contabilidad transaccional (conservar catálogo cat_cuentas_contables y cat_empresa_cuentas_config)
+            // 6. Movimientos bancarios y tablas hijas de bancos (ANTES de pólizas y bancos por FK poliza_id)
+            if (!empty($bancosIds)) {
+                CatBancoCuentasMovimientos::whereIn('cuenta_bancaria_id', $bancosIds)->delete();
+
+                $tablasHijasBancos = [
+                    ['banco_saldo_diario', 'id_banco'],
+                    ['saldos_bancarios', 'id_banco'],
+                    ['movimientos_bancarios', 'id_banco'],
+                    ['banco_dinero', 'id_banco1'],
+                    ['banco_dinero', 'id_banco2'],
+                    ['banco_dinero_operadores', 'id_banco1'],
+                    ['banco_dinero_operadores', 'id_banco2'],
+                    ['dinero_contenedor', 'id_banco'],
+                    ['gasto_pagos', 'cuenta_bancaria_id'],
+                    ['gastos_extras', 'cuenta_bancaria_id'],
+                    ['gastos_generales', 'id_banco1'],
+                    ['gastos_generales', 'id_banco2'],
+                    ['socio_pagos', 'banco_id'],
+                ];
+                foreach ($tablasHijasBancos as [$tabla, $columna]) {
+                    if (Schema::hasTable($tabla) && Schema::hasColumn($tabla, $columna)) {
+                        DB::table($tabla)->whereIn($columna, $bancosIds)->delete();
+                    }
+                }
+            }
+
+            // 7. Contabilidad transaccional (conservar catálogo cat_cuentas_contables y cat_empresa_cuentas_config)
             if (!empty($polizaIds)) {
+                CatBancoCuentasMovimientos::whereIn('poliza_id', $polizaIds)->update(['poliza_id' => null]);
                 PolizaMovimiento::whereIn('poliza_id', $polizaIds)->delete();
                 Poliza::whereIn('id', $polizaIds)->delete();
             }
@@ -313,15 +367,8 @@ class LimpiarEmpresaSitaCommand extends Command
                 }
             }
 
-            // 7. Movimientos bancarios y Cuentas bancarias (CONSERVANDO cat_bancos)
+            // 8. Cuentas bancarias (CONSERVANDO cat_bancos)
             if (!empty($bancosIds)) {
-                CatBancoCuentasMovimientos::whereIn('cuenta_bancaria_id', $bancosIds)->delete();
-
-                if (Schema::hasTable('saldos_bancarios') && Schema::hasColumn('saldos_bancarios', 'id_banco')) {
-                    DB::table('saldos_bancarios')->whereIn('id_banco', $bancosIds)->delete();
-                }
-
-                // Desligar posibles referencias FK en bancos/cuentas antes de borrar cuentas bancarias
                 Bancos::whereIn('id', $bancosIds)->delete();
             }
         });
