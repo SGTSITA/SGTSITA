@@ -15,7 +15,7 @@ Sistema ERP de Gestión de Transporte, Logística y Contenedores (JoseMXN / Golo
 - Iniciar Docker: `docker compose up -d`
 - Artisan en Host: `php artisan <comando>`
 - Artisan en Docker: `docker compose exec app php artisan <comando>`
-- Limpiar cachés: `php artisan optimize:clear`
+- Limpiar cachés (seguro para GPS): `php artisan route:clear`, `php artisan view:clear`, `php artisan config:clear` *(PROHIBIDO `optimize:clear` o `cache:clear` porque borra tokens y guards de rate-limit GPS y provoca bloqueo de IP)*
 - Pruebas unitarias: `vendor/bin/phpunit`
 
 ## Convenciones
@@ -45,7 +45,7 @@ Sistema ERP de Gestión de Transporte, Logística y Contenedores (JoseMXN / Golo
 ## Límites
 - ✅ Siempre: actualizar `MEMORY.md` al terminar cada tarea, usar `DB::transaction()`, validar con FormRequests.
 - ⚠️ Pregunta antes: crear migraciones que alteren tablas existentes de cotizaciones o viajes, instalar paquetes nuevos.
-- 🚫 Nunca: ejecutar `migrate:fresh`, quemar secretos en código o romper endpoints de la API móvil.
+- 🚫 Nunca: ejecutar `migrate:fresh`, ejecutar `optimize:clear` o `cache:clear` (borra caché de tokens/rate-limit GPS y bloquea la IP del servidor), quemar secretos en código o romper endpoints de la API móvil.
 
 ## Verificación
 - Después de cada cambio web, verifica con el MCP de Chrome DevTools: abre la URL local, prueba la funcionalidad y revisa la consola de errores.
