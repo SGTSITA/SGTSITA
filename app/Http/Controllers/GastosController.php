@@ -13,6 +13,8 @@ use App\Exceptions\SaldoInsuficienteException;
 use App\Http\Requests\StoreGastoRequest;
 use App\Http\Requests\TransferenciaBancariaRequest;
 use App\Exports\GastosUnificadosExport;
+use App\Exports\ControlDineroViajeExport;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Maatwebsite\Excel\Facades\Excel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -578,5 +580,52 @@ class GastosController extends Controller
                 'Mensaje' => $e->getMessage(),
             ], 422);
         }
+    }
+
+    public function controlDineroViaje(Request $request)
+    {
+        $data = $this->gastosService->obtenerControlDineroViaje(
+            (int) auth()->user()->id_empresa,
+            $request->get('from'),
+            $request->get('to'),
+            $request->get('estatus'),
+            $request->get('search')
+        );
+
+        return response()->json($data);
+    }
+
+    public function exportControlDineroViaje(Request $request)
+    {
+        $idEmpresa = (int) auth()->user()->id_empresa;
+        $formato = strtolower((string) $request->get('formato', 'excel'));
+
+        $data = $this->gastosService->obtenerControlDineroViaje(
+            $idEmpresa,
+            $request->get('from'),
+            $request->get('to'),
+            $request->get('estatus'),
+            $request->get('search')
+        );
+
+        $empresaNombre = (string) (\App\Models\Empresas::where('id', $idEmpresa)->value('nombre') ?? '');
+        $sufijo = ($data['from'] ?? date('Y-m-d')) . '_' . ($data['to'] ?? date('Y-m-d'));
+
+        if ($formato === 'pdf') {
+            $pdf = Pdf::loadView('gastos.exports.control_dinero_viaje_pdf', [
+                'filas' => $data['filas'],
+                'resumen' => $data['resumen'],
+                'from' => $data['from'],
+                'to' => $data['to'],
+                'empresaNombre' => $empresaNombre,
+            ])->setPaper('letter', 'landscape');
+
+            return $pdf->download("Control_Dinero_Viaje_{$sufijo}.pdf");
+        }
+
+        return Excel::download(
+            new ControlDineroViajeExport($data, $empresaNombre),
+            "Control_Dinero_Viaje_{$sufijo}.xlsx"
+        );
     }
 }

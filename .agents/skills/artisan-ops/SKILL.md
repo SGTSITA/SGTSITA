@@ -22,9 +22,13 @@ Verificar si el entorno está corriendo directamente en el host o dentro del con
    ```
 4. **Prohibición Estricta:** NUNCA ejecutar `migrate:fresh` ni `migrate:rollback --step=99` sin confirmación previa del usuario.
 
-## 3. Limpieza y Optimización de Caché
-Cuando se modifiquen rutas, configuraciones o vistas:
+## 3. Limpieza y Optimización de Caché (Regla Crítica GPS)
+> **PROHIBIDO** ejecutar `php artisan optimize:clear` o `php artisan cache:clear` en cualquier entorno conectado a GPS (QA / Producción): borra los tokens y guards de rate-limit de Global GPS / Sitrack / Telcel y provoca bloqueo de IP del servidor.
+
+Cuando se modifiquen rutas, configuraciones o vistas, limpiar **únicamente** los cachés estructurales:
 ```bash
-php artisan optimize:clear
+php artisan route:clear
+php artisan view:clear
+php artisan config:clear
 ```
-*(Limpia configuración, eventos, rutas y vistas compiladas en un solo comando).*
+*(Refresca rutas, vistas Blade y configuración sin tocar el caché de aplicación donde viven los tokens y ubicaciones GPS).*

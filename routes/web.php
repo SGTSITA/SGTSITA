@@ -776,6 +776,12 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
                     Route::get('/reporte-unificado/export', [App\Http\Controllers\GastosController::class, 'exportReporteUnificado'])
                         ->name('reporte_unificado.export');
 
+                    // Control informativo de Dinero de Viaje (Anticipos a Operadores - SDD-041)
+                    Route::get('/anticipos-viaje', [App\Http\Controllers\GastosController::class, 'controlDineroViaje'])
+                        ->name('anticipos_viaje');
+                    Route::get('/anticipos-viaje/export', [App\Http\Controllers\GastosController::class, 'exportControlDineroViaje'])
+                        ->name('anticipos_viaje.export');
+
                     // Administración de Categorías y Subcategorías
                     Route::get('/catalogos/categorias-conceptos', [App\Http\Controllers\GastosController::class, 'getCatalogosCategoriasConceptos'])
                         ->name('catalogos.categorias_conceptos');

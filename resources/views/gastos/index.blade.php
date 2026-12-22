@@ -12,6 +12,9 @@
                 <p class="text-sm text-muted mb-0">Módulo unificado para gastos del periodo, viaje, cotización.</p>
             </div>
             <div class="d-flex align-items-center gap-2 flex-wrap">
+                <button type="button" class="btn btn-sm btn-outline-warning mb-0" id="btnControlDineroViaje">
+                    <i class="fa fa-wallet me-1"></i> Control Dinero de Viaje
+                </button>
                 <button type="button" class="btn btn-sm btn-outline-primary mb-0" id="btnAbrirReporteUnificado">
                     <i class="fa fa-table me-1"></i> Reporte Unificado (Matriz)
                 </button>
@@ -969,6 +972,9 @@
             cuentasBancarias: @json(route('gastos.cuentas_bancarias')),
             bancosMovimiento: @json(route('gastos.bancos_movimiento')),
             bancosTransferencia: @json(route('gastos.bancos_transferencia')),
+            anticiposViaje: @json(route('gastos.anticipos_viaje')),
+            anticiposViajeExport: @json(route('gastos.anticipos_viaje.export')),
+            liquidaciones: @json(route('index.liquidacion')),
             historial: '/gastos',
             cancelarPago: '/gastos/pagos',
         };
@@ -1151,13 +1157,15 @@
 
                 const saldo = parseFloat(params.data.saldo_pendiente) || 0;
                 const estatus = params.data.estatus;
-                const esSueldoLiquidado = params.data.origen_legacy === 'asignacion_sueldo_operador';
+                const origenesLiquidacion = ['asignacion_sueldo_operador', 'viaticos_operadores', 'viaticos_operadores_excedente'];
+                const esGestionadoLiquidacion = origenesLiquidacion.includes(params.data.origen_legacy);
+                const esSueldoOperador = params.data.origen_legacy === 'asignacion_sueldo_operador';
 
                 const totalPagos = params.data.total_pagos || 0;
                 const ultimoPagoId = params.data.ultimo_pago_id;
 
 
-                if (saldo > 0 && estatus !== 'cancelado' && !esSueldoLiquidado) {
+                if (saldo > 0 && estatus !== 'cancelado' && !esGestionadoLiquidacion) {
 
                     const btnPagar = document.createElement('button');
 
@@ -1178,25 +1186,52 @@
 
 
                 if (estatus !== 'cancelado') {
-                    const btnEditar = document.createElement('button');
-                    btnEditar.className = 'btn btn-xs btn-warning my-0 py-1 px-2';
-                    btnEditar.innerHTML = '<i class="fa fa-edit"></i>';
-                    btnEditar.title = 'Editar gasto';
-                    btnEditar.addEventListener('click', () => {
-                        abrirModalEditar(params.data);
-                    });
-                    this.eGui.appendChild(btnEditar);
+                    if (esGestionadoLiquidacion) {
+                        const btnLiquidacionInfo = document.createElement('button');
+                        btnLiquidacionInfo.className = 'btn btn-xs btn-outline-secondary my-0 py-1 px-2';
+                        btnLiquidacionInfo.innerHTML = '<i class="fa fa-lock"></i>';
+                        btnLiquidacionInfo.title = 'Gestionado desde el módulo de Liquidaciones';
+                        btnLiquidacionInfo.addEventListener('click', () => {
+                            const detalle = esSueldoOperador
+                                ? 'El <strong>sueldo de operador</strong> se devenga desde Planeación y se paga únicamente en el módulo de <strong>Liquidaciones</strong>. No se puede editar, pagar ni eliminar desde Gastos.'
+                                : 'Esta <strong>justificación de viáticos / excedente</strong> impacta directamente el cálculo de la liquidación del operador. Para evitar descuadres, cualquier ajuste debe realizarse desde el módulo de <strong>Liquidaciones</strong>.';
+                            Swal.fire({
+                                icon: 'info',
+                                title: 'Gestionado en Liquidaciones',
+                                html: detalle,
+                                showCancelButton: true,
+                                confirmButtonText: '<i class="fa fa-external-link-alt me-1"></i> Ir a Liquidaciones',
+                                cancelButtonText: 'Entendido',
+                            }).then((res) => {
+                                if (res.isConfirmed && gastosRoutes.liquidaciones) {
+                                    window.open(gastosRoutes.liquidaciones, '_blank');
+                                }
+                            });
+                        });
+                        this.eGui.appendChild(btnLiquidacionInfo);
+                    } else {
+                        const btnEditar = document.createElement('button');
+                        btnEditar.className = 'btn btn-xs btn-warning my-0 py-1 px-2';
+                        btnEditar.innerHTML = '<i class="fa fa-edit"></i>';
+                        btnEditar.title = 'Editar gasto';
+                        btnEditar.addEventListener('click', () => {
+                            abrirModalEditar(params.data);
+                        });
+                        this.eGui.appendChild(btnEditar);
+                    }
 
-                    const btnReclasificar = document.createElement('button');
-                    btnReclasificar.className = 'btn btn-xs btn-outline-info my-0 py-1 px-2';
-                    btnReclasificar.innerHTML = '<i class="fa fa-tags"></i>';
-                    btnReclasificar.title = 'Reclasificar categoría / subcategoría';
-                    btnReclasificar.addEventListener('click', () => {
-                        if (typeof abrirModalReclasificarIndividual === 'function') {
-                            abrirModalReclasificarIndividual(params.data);
-                        }
-                    });
-                    this.eGui.appendChild(btnReclasificar);
+                    if (!esSueldoOperador) {
+                        const btnReclasificar = document.createElement('button');
+                        btnReclasificar.className = 'btn btn-xs btn-outline-info my-0 py-1 px-2';
+                        btnReclasificar.innerHTML = '<i class="fa fa-tags"></i>';
+                        btnReclasificar.title = 'Reclasificar categoría / subcategoría';
+                        btnReclasificar.addEventListener('click', () => {
+                            if (typeof abrirModalReclasificarIndividual === 'function') {
+                                abrirModalReclasificarIndividual(params.data);
+                            }
+                        });
+                        this.eGui.appendChild(btnReclasificar);
+                    }
                 }
 
                 // HISTORIAL
@@ -1220,7 +1255,7 @@
                 }
 
                 // ELIMINAR GASTO
-                if (estatus !== 'cancelado') {
+                if (estatus !== 'cancelado' && !esGestionadoLiquidacion) {
                     const btnEliminar = document.createElement('button');
                     btnEliminar.className = 'btn btn-xs btn-danger my-0 py-1 px-2';
                     btnEliminar.innerHTML = '<i class="fa fa-trash"></i>';
@@ -1526,9 +1561,9 @@
                 return;
             }
 
-            const haySueldoOperador = selectedRows.some(r => r.origen_legacy === 'asignacion_sueldo_operador');
-            if (haySueldoOperador) {
-                Swal.fire('Atención', 'El sueldo del operador se liquida desde el flujo de liquidación del viaje.', 'warning');
+            const hayGestionadoLiquidacion = selectedRows.some(r => ['asignacion_sueldo_operador', 'viaticos_operadores', 'viaticos_operadores_excedente'].includes(r.origen_legacy));
+            if (hayGestionadoLiquidacion) {
+                Swal.fire('Atención', 'Los sueldos de operador y viáticos/excedentes se pagan exclusivamente desde el flujo de Liquidaciones.', 'warning');
                 return;
             }
 
@@ -2619,17 +2654,18 @@
         function renderHistorialPagos(pagos) {
 
             let html = `
-        <table class="table table-sm table-bordered">
+        <div class="table-responsive">
+        <table class="table table-sm table-bordered align-middle mb-0" style="width: 100%; table-layout: fixed; font-size: 12px;">
 
-            <thead>
+            <thead class="table-light">
 
                 <tr>
-                    <th>ID</th>
-                    <th>Fecha</th>
-                    <th>Monto</th>
+                    <th style="width: 55px;">ID</th>
+                    <th style="width: 95px;">Fecha</th>
+                    <th style="width: 105px;" class="text-end">Monto</th>
                     <th>Referencia</th>
-                    <th>Estatus</th>
-                    <th></th>
+                    <th style="width: 85px;" class="text-center">Estatus</th>
+                    <th style="width: 95px;" class="text-center">Acción</th>
                 </tr>
 
             </thead>
@@ -2638,19 +2674,21 @@
     `;
 
             pagos.forEach(p => {
+                const refTxt = String(p.referencia ?? '');
+                const esPagoLiquidacion = /^(LIQ-|LIQUIDACION_|COMPROBACION-)/i.test(refTxt.trim());
 
                 html += `
             <tr>
 
-                <td>${p.id}</td>
+                <td class="text-nowrap">${p.id}</td>
 
-                <td>${p.fecha_pago}</td>
+                <td class="text-nowrap">${p.fecha_pago}</td>
 
-                <td>${currencyFormatter(p.monto)}</td>
+                <td class="text-end text-nowrap">${currencyFormatter(p.monto)}</td>
 
-                <td>${p.referencia ?? ''}</td>
+                <td style="white-space: normal; word-break: break-word; overflow-wrap: anywhere;">${refTxt}</td>
 
-                <td>
+                <td class="text-center text-nowrap">
 
                     ${
                         p.estatus === 'cancelado'
@@ -2662,20 +2700,23 @@
 
                 </td>
 
-                <td>
+                <td class="text-center text-nowrap">
         `;
 
                 if (p.estatus !== 'cancelado') {
-
-                    html += `
+                    if (esPagoLiquidacion) {
+                        html += `<span class="text-muted" style="font-size: 11px;" title="Se gestiona desde Liquidaciones">Liquidación</span>`;
+                    } else {
+                        html += `
                 <button
-                    class="btn btn-sm btn-danger"
+                    class="btn btn-xs btn-danger my-0 py-1 px-2"
                     onclick="cancelarPagoHistorial(${p.id}, '${p.fecha_pago}')">
 
                     Cancelar
 
                 </button>
             `;
+                    }
                 }
 
                 html += `
@@ -2689,6 +2730,7 @@
             </tbody>
 
         </table>
+        </div>
     `;
 
             document.getElementById(
@@ -2922,8 +2964,191 @@
             if (initialRadio) {
                 handleSelectionNew(initialRadio);
             }
+
+            // SDD-041: Control de Dinero de Viaje (Anticipos a Operadores)
+            const btnControlDinero = document.getElementById('btnControlDineroViaje');
+            const selEstatusAnticipo = document.getElementById('filtroEstatusAnticipo');
+            const txtBuscarAnticipo = document.getElementById('buscarAnticipoViaje');
+            let filasAnticiposCache = [];
+
+            function renderTablaAnticipos(filas) {
+                const tbody = document.getElementById('tbodyControlDineroViaje');
+                const filtroTxt = (txtBuscarAnticipo?.value || '').trim().toLowerCase();
+                const visibles = filtroTxt
+                    ? filas.filter(f =>
+                        (f.contenedor || '').toLowerCase().includes(filtroTxt) ||
+                        (f.operador || '').toLowerCase().includes(filtroTxt) ||
+                        (f.estatus || '').toLowerCase().includes(filtroTxt)
+                    )
+                    : filas;
+
+                if (!visibles.length) {
+                    tbody.innerHTML = '<tr><td colspan="10" class="text-center text-muted py-4">Sin registros de dinero de viaje en el periodo seleccionado.</td></tr>';
+                    return;
+                }
+
+                const badgeClass = (st) => {
+                    if (st === 'Liquidado') return 'bg-success';
+                    if (st === 'Enviado a Préstamo') return 'bg-info text-dark';
+                    if (st === 'Devuelto a Banco') return 'bg-secondary';
+                    if (st === 'Comprobado') return 'bg-primary';
+                    return 'bg-warning text-dark';
+                };
+
+                tbody.innerHTML = visibles.map(f => `
+                    <tr>
+                        <td class="text-nowrap">${f.fecha || '-'}</td>
+                        <td class="fw-bold text-nowrap">${f.contenedor || '-'}</td>
+                        <td class="text-truncate" style="max-width: 175px;" title="${(f.operador || '-').replace(/"/g, '&quot;')}">${f.operador || '-'}</td>
+                        <td class="text-end text-nowrap">${currencyFormatter(f.entregado)}</td>
+                        <td class="text-end text-nowrap text-primary fw-semibold">${currencyFormatter(f.comprobado)}</td>
+                        <td class="text-end text-nowrap text-dark">${currencyFormatter(f.descontado_sueldo)}</td>
+                        <td class="text-end text-nowrap text-success">${currencyFormatter(f.excedente)}</td>
+                        <td class="text-end text-nowrap text-info">${currencyFormatter(f.enviado_prestamo)}</td>
+                        <td class="text-end text-nowrap text-danger fw-bold">${currencyFormatter(f.pendiente)}</td>
+                        <td class="text-center text-nowrap"><span class="badge ${badgeClass(f.estatus)}">${f.estatus}</span></td>
+                    </tr>
+                `).join('');
+            }
+
+            async function cargarControlDineroViaje() {
+                const tbody = document.getElementById('tbodyControlDineroViaje');
+                tbody.innerHTML = '<tr><td colspan="10" class="text-center text-muted py-4"><i class="fa fa-spinner fa-spin me-1"></i> Cargando control de dinero de viaje...</td></tr>';
+
+                const from = window.mesinicio || '';
+                const to = window.mesfin || '';
+                const estatus = selEstatusAnticipo?.value || 'todos';
+                const periodoLabel = document.getElementById('periodoAnticiposLabel');
+                if (periodoLabel) periodoLabel.textContent = `${from} al ${to}`;
+
+                try {
+                    const resp = await fetch(`${gastosRoutes.anticiposViaje}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&estatus=${encodeURIComponent(estatus)}`, {
+                        headers: { 'Accept': 'application/json' }
+                    });
+                    const json = await resp.json();
+                    filasAnticiposCache = json.filas || [];
+                    const r = json.resumen || {};
+
+                    document.getElementById('kpiAntEntregado').textContent = currencyFormatter(r.entregado || 0);
+                    document.getElementById('kpiAntComprobado').textContent = currencyFormatter(r.comprobado || 0);
+                    document.getElementById('kpiAntDescontado').textContent = currencyFormatter(r.descontado_sueldo || 0);
+                    document.getElementById('kpiAntExcedente').textContent = currencyFormatter(r.excedente || 0);
+                    document.getElementById('kpiAntPrestamo').textContent = currencyFormatter(r.enviado_prestamo || 0);
+                    document.getElementById('kpiAntPendiente').textContent = currencyFormatter(r.pendiente || 0);
+
+                    renderTablaAnticipos(filasAnticiposCache);
+                } catch (e) {
+                    tbody.innerHTML = '<tr><td colspan="10" class="text-center text-danger py-4">Error al consultar el control de dinero de viaje.</td></tr>';
+                }
+            }
+
+            if (btnControlDinero) {
+                btnControlDinero.addEventListener('click', () => {
+                    const modalEl = document.getElementById('modalControlDineroViaje');
+                    if (modalEl && modalEl.parentElement !== document.body) {
+                        document.body.appendChild(modalEl);
+                    }
+                    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+                    modal.show();
+                    cargarControlDineroViaje();
+                });
+            }
+            if (selEstatusAnticipo) {
+                selEstatusAnticipo.addEventListener('change', cargarControlDineroViaje);
+            }
+            if (txtBuscarAnticipo) {
+                txtBuscarAnticipo.addEventListener('input', () => renderTablaAnticipos(filasAnticiposCache));
+            }
+
+            function exportarControlDineroViaje(formato) {
+                const params = new URLSearchParams({
+                    from: window.mesinicio || '',
+                    to: window.mesfin || '',
+                    estatus: selEstatusAnticipo?.value || 'todos',
+                    search: (txtBuscarAnticipo?.value || '').trim(),
+                    formato: formato,
+                });
+                window.open(`${gastosRoutes.anticiposViajeExport}?${params.toString()}`, '_blank');
+            }
+
+            document.getElementById('btnExportAnticiposExcel')?.addEventListener('click', () => exportarControlDineroViaje('excel'));
+            document.getElementById('btnExportAnticiposPdf')?.addEventListener('click', () => exportarControlDineroViaje('pdf'));
         });
     </script>
+
+    <!-- Modal Control de Dinero de Viaje (Anticipos a Operadores - SDD-041) -->
+    <div class="modal fade" id="modalControlDineroViaje" tabindex="-1" aria-hidden="true" style="z-index: 1090;">
+        <div class="modal-dialog modal-xl modal-dialog-centered" style="max-width: min(1140px, calc(100vw - 2rem));">
+            <div class="modal-content">
+                <div class="modal-header bg-light py-2">
+                    <div>
+                        <h5 class="modal-title mb-0"><i class="fa fa-wallet text-warning me-2"></i>Control de Dinero de Viaje (Anticipos)</h5>
+                        <small class="text-muted">Seguimiento informativo del destino del dinero entregado a operadores (no suma al Total de Gastos). Periodo: <strong id="periodoAnticiposLabel">-</strong></small>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body py-3">
+                    <div class="row g-2 mb-3">
+                        <div class="col-md-2 col-6"><div class="border rounded p-2 text-center bg-light"><div class="text-xs text-muted">Entregado</div><div class="fw-bold" id="kpiAntEntregado">$0.00</div></div></div>
+                        <div class="col-md-2 col-6"><div class="border rounded p-2 text-center bg-light"><div class="text-xs text-primary">Comprobado</div><div class="fw-bold text-primary" id="kpiAntComprobado">$0.00</div></div></div>
+                        <div class="col-md-2 col-6"><div class="border rounded p-2 text-center bg-light"><div class="text-xs text-dark">Desc. Sueldo</div><div class="fw-bold text-dark" id="kpiAntDescontado">$0.00</div></div></div>
+                        <div class="col-md-2 col-6"><div class="border rounded p-2 text-center bg-light"><div class="text-xs text-success">Excedente</div><div class="fw-bold text-success" id="kpiAntExcedente">$0.00</div></div></div>
+                        <div class="col-md-2 col-6"><div class="border rounded p-2 text-center bg-light"><div class="text-xs text-info">A Préstamo</div><div class="fw-bold text-info" id="kpiAntPrestamo">$0.00</div></div></div>
+                        <div class="col-md-2 col-6"><div class="border rounded p-2 text-center bg-light"><div class="text-xs text-danger">Por Comprobar</div><div class="fw-bold text-danger" id="kpiAntPendiente">$0.00</div></div></div>
+                    </div>
+
+                    <div class="row g-2 mb-3 align-items-end">
+                        <div class="col-md-4">
+                            <label class="form-label text-xs mb-1">Filtrar por Estatus</label>
+                            <select id="filtroEstatusAnticipo" class="form-select form-select-sm">
+                                <option value="todos">Todos los estatus</option>
+                                <option value="En curso">En curso (Por comprobar)</option>
+                                <option value="Comprobado">Comprobado (Pend. Liquidar)</option>
+                                <option value="Liquidado">Liquidado</option>
+                                <option value="Enviado a Préstamo">Enviado a Préstamo</option>
+                                <option value="Devuelto a Banco">Devuelto a Banco</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label text-xs mb-1">Buscar contenedor u operador</label>
+                            <input type="text" id="buscarAnticipoViaje" class="form-control form-control-sm" placeholder="Escribe contenedor u operador...">
+                        </div>
+                        <div class="col-md-4 d-flex justify-content-md-end gap-2">
+                            <button type="button" class="btn btn-sm btn-outline-success mb-0" id="btnExportAnticiposExcel">
+                                <i class="fa fa-file-excel me-1"></i> Exportar Excel
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-danger mb-0" id="btnExportAnticiposPdf">
+                                <i class="fa fa-file-pdf me-1"></i> Exportar PDF
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="border rounded tabla-control-anticipos-wrap">
+                        <table class="table table-sm table-bordered table-hover align-middle mb-0 tabla-control-anticipos">
+                            <thead class="table-light" style="position: sticky; top: 0; z-index: 2;">
+                                <tr>
+                                    <th class="text-nowrap">Fecha</th>
+                                    <th class="text-nowrap">Contenedor</th>
+                                    <th class="text-nowrap">Operador</th>
+                                    <th class="text-end text-nowrap">Entregado</th>
+                                    <th class="text-end text-nowrap">Comprobado</th>
+                                    <th class="text-end text-nowrap">Desc. Sueldo</th>
+                                    <th class="text-end text-nowrap">Excedente</th>
+                                    <th class="text-end text-nowrap">A Préstamo</th>
+                                    <th class="text-end text-nowrap">Pendiente</th>
+                                    <th class="text-center text-nowrap">Estatus</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tbodyControlDineroViaje"></tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <style>
         .option-group {
@@ -2988,6 +3213,46 @@
 
         .custom-option.selected .check-icon {
             display: inline-block;
+        }
+
+        /* Ajustes compactos para tabla Control Dinero de Viaje (SDD-041) */
+        .tabla-control-anticipos-wrap {
+            max-height: 48vh;
+            overflow-x: auto;
+            overflow-y: auto;
+            scrollbar-gutter: stable both-edges;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .tabla-control-anticipos-wrap::-webkit-scrollbar {
+            width: 9px;
+            height: 9px;
+        }
+
+        .tabla-control-anticipos-wrap::-webkit-scrollbar-track {
+            background: #f1f3f5;
+            border-radius: 6px;
+        }
+
+        .tabla-control-anticipos-wrap::-webkit-scrollbar-thumb {
+            background: #adb5bd;
+            border-radius: 6px;
+        }
+
+        .tabla-control-anticipos-wrap::-webkit-scrollbar-thumb:hover {
+            background: #6c757d;
+        }
+
+        .tabla-control-anticipos {
+            font-size: 11px;
+            width: 100%;
+            min-width: 960px;
+        }
+
+        .tabla-control-anticipos th,
+        .tabla-control-anticipos td {
+            padding: 0.3rem 0.4rem !important;
+            vertical-align: middle;
         }
 
         /* Ajustes para AG Grid en este modulo */

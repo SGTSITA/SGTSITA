@@ -47,64 +47,16 @@ class OperadorGastosContabilidadService
                 $this->polizaService->contabilizarSueldoOperadorDevengado($gastoSueldo);
             }
 
-            if (!$incluirAnticipos) {
-                return;
-            }
-
-            $dineros = DineroContenedor::where('id_contenedor', $asignacion->id_contenedor)
-                ->where('monto', '>', 0)
-                ->where(function ($q) {
-                    $q->where('es_principal', true)->orWhere('motivo', 'Dinero para viaje');
-                })
-                ->orderBy('id')
-                ->get();
-            if ($dineros->isEmpty() && (float) $asignacion->dinero_viaje > 0) {
-                $dineros = collect([null]);
-            }
-
-            foreach ($dineros as $dinero) {
-                $this->sincronizarAnticipo($asignacion, $dinero);
-            }
+            // SDD-041: El anticipo de viaje (DineroContenedor) es un activo por comprobar,
+            // no un gasto; vive en dinero_contenedor, movimientos bancarios y pólizas (ANTICIPO_OPERADOR).
+            // No se inserta en `gastos` para evitar doble conteo en /gastos y /gastos/reporte-unificado.
         });
     }
 
     public function sincronizarAnticipo(Asignaciones $asignacion, ?DineroContenedor $dinero = null): ?Gasto
     {
-        $asignacion->loadMissing('Operador', 'Contenedor.cotizacion');
-        $anticipo = round((float) ($dinero?->monto ?? $asignacion->dinero_viaje), 2);
-        if ($anticipo <= 0) {
-            return null;
-        }
-
-        return DB::transaction(function () use ($asignacion, $dinero, $anticipo) {
-            $gasto = $this->gastosService->registrar($this->payloadVinculado($asignacion, [
-                'categoria_gasto_id' => $this->categoriaId('Anticipos a Operadores por Comprobar'),
-                'gasto_concepto_id' => $this->conceptoId('ANTICIPO_VIAJE_OPERADOR'),
-                'concepto' => 'Dinero para viaje - ' . ($asignacion->Operador?->nombre ?? 'Operador'),
-                'descripcion' => 'Activo por comprobar. No se reconoce como gasto hasta aceptar los comprobantes.',
-                'monto_total' => $anticipo,
-                'fecha_gasto' => $dinero?->fecha_entrega_monto ?: $asignacion->fecha_inicio ?: now(),
-                'tipo_gasto' => 'operador',
-                'estatus' => 'pagado',
-                'origen_legacy' => $dinero ? 'dinero_contenedor_anticipo' : 'asignacion_anticipo_operador',
-                'origen_legacy_id' => $dinero?->id ?: $asignacion->id,
-            ]));
-
-            $referenciaPago = 'ANTICIPO-' . ($dinero?->id ?: $asignacion->id);
-            $pago = $gasto->pagos()->firstOrNew(['referencia' => $referenciaPago]);
-            $pago->fill([
-                'cuenta_bancaria_id' => $dinero?->id_banco ?: $asignacion->id_banco1_dinero_viaje,
-                'movimiento_bancario_id' => $dinero?->id_movimiento_bancario,
-                'fecha_pago' => $dinero?->fecha_entrega_monto ?: $asignacion->fecha_inicio ?: now(),
-                'monto' => $anticipo,
-                'metodo_pago' => 'Anticipo de viaje',
-                'estatus' => 'aplicado',
-                'user_id' => auth()->id(),
-            ]);
-            $pago->save();
-            $gasto->updateQuietly(['estatus' => 'pagado']);
-            return $gasto;
-        });
+        // SDD-041: Los anticipos de viaje no deben crear filas en la tabla `gastos`.
+        return null;
     }
 
     public function sincronizarComprobacion(ViaticosOperador $viatico, ?Gasto $gasto = null): ?Gasto
@@ -239,15 +191,29 @@ class OperadorGastosContabilidadService
                     continue;
                 }
 
-                $saldoNoComprobado = max(0, round((float) $detalle->dinero_viaje - (float) $detalle->dinero_justificado, 2));
+                $saldoNoComprobado = max(0.0, round((float) $detalle->dinero_viaje - (float) $detalle->dinero_justificado, 2));
                 $asignacion->refresh();
-                $montoLiquidado = round((float) $detalle->total_pagado + ($asignacion->estatus_pagado === 'Pagado' ? $saldoNoComprobado : 0), 2);
-                if ($montoLiquidado <= 0) {
+
+                $referencia = 'LIQ-' . $liquidacion->id . '-ASIG-' . $asignacion->id;
+                if ($gastoSueldo->pagos()->where('referencia', 'like', $referencia . '%')->exists()) {
                     continue;
                 }
 
-                $referencia = 'LIQ-' . $liquidacion->id . '-ASIG-' . $asignacion->id;
-                if ($gastoSueldo->pagos()->where('referencia', $referencia)->exists()) {
+                // SDD-041: Separar el pago bancario correspondiente al sueldo del reembolso de excedentes
+                $excedentesPagados = (float) Gasto::where('origen_legacy', 'viaticos_operadores_excedente')
+                    ->where('estatus', '!=', 'cancelado')
+                    ->whereHas('pagos', fn ($q) => $q->where('referencia', 'LIQUIDACION_' . $liquidacion->id)->where('estatus', 'aplicado'))
+                    ->whereHas('vinculos', function ($q) use ($asignacion) {
+                        $q->where('tipo_vinculo', 'asignacion')->where('vinculable_id', $asignacion->id);
+                    })
+                    ->sum('monto_total');
+
+                $pagoBancoSueldo = max(0.0, round((float) $detalle->total_pagado - $excedentesPagados, 2));
+                $compensacionAnticipo = $asignacion->estatus_pagado === 'Pagado' ? $saldoNoComprobado : 0.0;
+                $yaPagadoSueldo = (float) $gastoSueldo->pagos()->where('estatus', 'aplicado')->sum('monto');
+                $pendienteSueldo = max(0.0, round((float) $gastoSueldo->monto_total - $yaPagadoSueldo, 2));
+                $montoLiquidado = min($pendienteSueldo, round($pagoBancoSueldo + $compensacionAnticipo, 2));
+                if ($montoLiquidado <= 0) {
                     continue;
                 }
 
@@ -257,7 +223,7 @@ class OperadorGastosContabilidadService
                     'fecha_pago' => $liquidacion->fecha,
                     'monto' => $montoLiquidado,
                     'metodo_pago' => 'Liquidación operador (banco y compensación de anticipo)',
-                    'referencia' => $referencia . ' / banco=' . number_format((float) $detalle->total_pagado, 2, '.', '') . ' / no comprobado=' . number_format($asignacion->estatus_pagado === 'Pagado' ? $saldoNoComprobado : 0, 2, '.', ''),
+                    'referencia' => $referencia . ' / banco=' . number_format($pagoBancoSueldo, 2, '.', '') . ' / no comprobado=' . number_format($compensacionAnticipo, 2, '.', ''),
                     'estatus' => 'aplicado',
                     'user_id' => auth()->id(),
                 ]);
@@ -313,11 +279,7 @@ class OperadorGastosContabilidadService
             if (!$dryRun) {
                 try {
                     $this->sincronizarPlaneacion($asignacion, false);
-                    if (!$hayRegistrosDinero && (float) $asignacion->dinero_viaje > 0) {
-                        $this->sincronizarAnticipo($asignacion);
-                    }
                     foreach ($dinero as $registroDinero) {
-                        $this->sincronizarAnticipo($asignacion, $registroDinero);
                         if (!$registroDinero->id_movimiento_bancario) {
                             continue;
                         }
