@@ -90,6 +90,7 @@ class ReporteriaService
             'op.nombre as Operador',
             'a.sueldo_viaje',
             'a.dinero_viaje',
+            'a.estatus_pagado',
             'pr.nombre as Proveedor',
             'a.total_proveedor',
             'c.total',
@@ -181,10 +182,12 @@ class ReporteriaService
                 $dineroViaje = $d->dinero_viaje;
             }
             $dineroViajeJustificado = ViaticosOperador::where('id_cotizacion', $d->id_cotizacion)->sum('monto');
-            $sinJustificar = $dineroViaje - $dineroViajeJustificado;
-            if ($sinJustificar < 0) {
-                $sinJustificar = 0;
-            }
+            $estaLiquidado = ($d->estatus_pagado === 'Pagado')
+                || \App\Models\LiquidacionContenedor::where('id_contenedor', $d->id_docum_cotizacion)->exists();
+
+            // SDD-041: dineroViajeSinJustificar es informativo mientras el viaje no esté liquidado;
+            // al liquidarse queda en 0 porque ya fue aplicado a comprobaciones o descontado del sueldo.
+            $sinJustificar = $estaLiquidado ? 0.0 : max(0.0, round((float) $dineroViaje - (float) $dineroViajeJustificado, 2));
 
             $contenedor = $d->num_contenedor;
             $pesoContenedor = (float) ($d->peso_contenedor ?? 0);
@@ -201,15 +204,9 @@ class ReporteriaService
                 }
             }
 
+            // SDD-041: En viajes propios, pagoOperacion siempre refleja el sueldo bruto completo ($5,500)
+            // para cuadrar 1:1 con el módulo de Gastos, sin recortarlo por el anticipo descontado.
             $pagoOperacion = (is_null($d->Proveedor)) ? (float) $d->sueldo_viaje : (float) $d->total_proveedor;
-            if (is_null($d->Proveedor)) {
-                $liqCont = \App\Models\LiquidacionContenedor::where('id_contenedor', $d->id_docum_cotizacion)->first();
-                if ($liqCont && $liqCont->total_pagado !== null) {
-                    $pagoOperacion = min((float) $d->sueldo_viaje, (float) $liqCont->total_pagado);
-                } elseif ($sinJustificar > 0) {
-                    $pagoOperacion = max(0, (float) $d->sueldo_viaje - $sinJustificar);
-                }
-            }
             $gastosDiferidos = round($camionGastos->sum('total_gastos_periodo') / $totalViajesCamion, 2);
 
             $sumGastosExtra = $gastosExtra->sum('monto_total');
@@ -239,7 +236,7 @@ class ReporteriaService
                 "gastosDiferidos" => $gastosDiferidos,
                 "estatusViaje" => ($d->estatus === 'Aprobada' && $d->estatus_planeacion == 1) ? 'Planeada' : $d->estatus,
                 "estatusPago" => $d->estatus_pago == 1 ? 'Pagado' : 'Por Cobrar',
-                "utilidad" => ((float) $d->total) - ($pagoOperacion + $sinJustificar + $sumGastosExtra + $sumGastosOperador + $gastosDiferidos),
+                "utilidad" => ((float) $d->total) - ($pagoOperacion + $sumGastosExtra + $sumGastosOperador + $gastosDiferidos),
                 "detalleGastos" => $detalleGastos,
                 "id_camion" => $d->id_camion,
                 "unidad" => $textoUnidad,

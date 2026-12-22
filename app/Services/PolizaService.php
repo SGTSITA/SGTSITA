@@ -902,6 +902,77 @@ class PolizaService
     }
 
     /**
+     * SDD-041: Cuando una planeación se anula y el dinero de viaje se convierte en Préstamo,
+     * elimina la póliza previa de anticipo (Deudores Diversos vs Banco) y genera la póliza
+     * única de Préstamo contra la cuenta bancaria real, sin dejar anticipos colgados ni duplicar salidas.
+     */
+    public function reclasificarAnticipoAPrestamo(\App\Models\Prestamo $prestamo, \App\Models\CatBancoCuentasMovimientos $movimientoBanco): ?Poliza
+    {
+        return DB::transaction(function () use ($prestamo, $movimientoBanco) {
+            $monto = round((float) ($prestamo->cantidad ?? $movimientoBanco->monto ?? 0), 2);
+            if ($monto <= 0) {
+                return null;
+            }
+
+            $prestamo->loadMissing('operador');
+            $idEmpresa = $prestamo->operador?->id_empresa ?: (auth()->user()?->id_empresa ?? 1);
+
+            // 1. Eliminar póliza previa de anticipo asociada al movimiento bancario
+            if ($movimientoBanco->poliza_id) {
+                Poliza::where('id', $movimientoBanco->poliza_id)->delete();
+            }
+            Poliza::where('origen_tipo', 'banco_movimiento')
+                ->where('origen_id', $movimientoBanco->id)
+                ->delete();
+            Poliza::where('origen_tipo', 'prestamo_operador')
+                ->where('origen_id', $prestamo->id)
+                ->delete();
+
+            $cuentaPrestamos = $this->cuentaResolver->resolverCuentaPorRol(CuentaContableResolverService::ROL_PRESTAMOS_OPERADORES, $idEmpresa);
+            if (!$cuentaPrestamos) {
+                $movimientoBanco->update(['poliza_id' => null]);
+                return null;
+            }
+
+            $cuentaBanco = $this->resolverCuentaBanco($movimientoBanco->cuenta_bancaria_id ?: $prestamo->id_banco, $idEmpresa);
+            $fecha = !empty($movimientoBanco->fecha_movimiento)
+                ? Carbon::parse($movimientoBanco->fecha_movimiento)->format('Y-m-d')
+                : (!empty($prestamo->fecha_prestamo) ? Carbon::parse($prestamo->fecha_prestamo)->format('Y-m-d') : now()->format('Y-m-d'));
+
+            $poliza = $this->crearPoliza([
+                'id_empresa'  => $idEmpresa,
+                'id_equipo'   => null,
+                'tipo'        => 'egreso',
+                'es_apertura' => false,
+                'fecha'       => $fecha,
+                'concepto'    => 'Préstamo Operador (Dinero viaje cancelado): ' . ($prestamo->operador?->nombre ?? 'N/A') . ' (#' . $prestamo->id . ')',
+                'origen_tipo' => 'prestamo_operador',
+                'origen_id'   => $prestamo->id,
+                'movimientos' => [
+                    [
+                        'cuenta_contable_id' => $cuentaPrestamos->id,
+                        'debe'               => $monto,
+                        'haber'              => 0.00,
+                        'referencia'         => 'DEUDOR_OPE',
+                        'concepto_detalle'   => 'Préstamo Operador (viaje cancelado) ' . ($prestamo->operador?->nombre ?? ''),
+                    ],
+                    [
+                        'cuenta_contable_id' => $cuentaBanco,
+                        'debe'               => 0.00,
+                        'haber'              => $monto,
+                        'referencia'         => 'SALIDA_BANCO',
+                        'concepto_detalle'   => $movimientoBanco->concepto ?: ('Salida bancaria por Préstamo #' . $prestamo->id),
+                    ],
+                ],
+            ]);
+
+            $movimientoBanco->update(['poliza_id' => $poliza->id]);
+
+            return $poliza;
+        });
+    }
+
+    /**
      * Contabiliza un abono / amortización de préstamo u adelanto de operador (Deducción en liquidación de viaje).
      */
     public function contabilizarPagoPrestamoOperador(\App\Models\PagoPrestamo $pago): ?Poliza

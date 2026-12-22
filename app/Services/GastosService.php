@@ -81,6 +81,8 @@ class GastosService
         ])
         ->where('id_empresa', $filters['id_empresa']);
 
+        $this->excluirAnticiposOperador($query);
+
         if (!empty($filters['categoria_id'])) {
             $query->where('categoria_gasto_id', $filters['categoria_id']);
         }
@@ -1093,11 +1095,31 @@ class GastosService
         $gasto->updateQuietly(['estatus' => $estatus]);
     }
 
-    private function validarPagoManualPermitido(Gasto $gasto): void
+    public const ORIGENES_GESTIONADOS_EN_LIQUIDACION = [
+        'asignacion_sueldo_operador',
+        'viaticos_operadores',
+        'viaticos_operadores_excedente',
+    ];
+
+    private function esGestionadoEnLiquidacion(Gasto $gasto): bool
+    {
+        return in_array($gasto->origen_legacy, self::ORIGENES_GESTIONADOS_EN_LIQUIDACION, true);
+    }
+
+    private function mensajeBloqueoLiquidacion(Gasto $gasto, string $accion): string
     {
         if ($gasto->origen_legacy === 'asignacion_sueldo_operador') {
+            return "El sueldo del operador no se puede {$accion} desde el módulo Gastos porque forma parte del flujo de Planeación y Liquidaciones. Gestiona cualquier cambio o pago desde Liquidaciones (o Planeación si el viaje aún no se liquida).";
+        }
+
+        return "Este gasto proviene de justificaciones de viáticos o excedentes del operador y no se puede {$accion} desde el módulo Gastos, ya que modificarlo alteraría la liquidación del viaje. Gestiona el ajuste directamente desde el módulo de Liquidaciones.";
+    }
+
+    private function validarPagoManualPermitido(Gasto $gasto): void
+    {
+        if ($this->esGestionadoEnLiquidacion($gasto)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
-                'gasto' => 'El sueldo del operador se paga desde la liquidación del viaje; no se puede registrar otro pago desde el módulo Gastos.',
+                'gasto' => $this->mensajeBloqueoLiquidacion($gasto, 'pagar'),
             ]);
         }
     }
@@ -1627,6 +1649,10 @@ class GastosService
             throw new \DomainException('No es posible editar un gasto que ya ha sido cancelado.');
         }
 
+        if ($this->esGestionadoEnLiquidacion($gasto)) {
+            throw new \DomainException($this->mensajeBloqueoLiquidacion($gasto, 'editar'));
+        }
+
         return DB::transaction(function () use ($gasto, $input, $user) {
             $montoTotal = (float) ($input['monto_total'] ?? 0);
             $montoDiferencia = $montoTotal - (float) $gasto->monto_total;
@@ -1761,8 +1787,8 @@ class GastosService
      */
     public function eliminarGasto(Gasto $gasto, ?string $fechaCancelacion = null): void
     {
-        if (in_array($gasto->origen_legacy, ['viaticos_operadores', 'viaticos_operadores_excedente', 'gastos_operadores'])) {
-            throw new \DomainException('Este gasto proviene de justificaciones de viáticos o excedentes del viaje del operador y no puede ser eliminado desde este módulo, ya que su flujo de pago se gestiona a través de la liquidación del viaje.');
+        if ($this->esGestionadoEnLiquidacion($gasto) || $gasto->origen_legacy === 'gastos_operadores') {
+            throw new \DomainException($this->mensajeBloqueoLiquidacion($gasto, 'eliminar'));
         }
 
         DB::transaction(function () use ($gasto, $fechaCancelacion) {
@@ -2614,12 +2640,29 @@ class GastosService
     /**
      * Obtiene los gastos por pagar consolidados para GastosContenedoresController@getGxp.
      */
+    private function excluirAnticiposOperador($query): void
+    {
+        $query->where(function ($sq) {
+            $sq->whereNull('gastos.origen_legacy')
+               ->orWhereNotIn('gastos.origen_legacy', [
+                   'asignacion_anticipo_operador',
+                   'dinero_contenedor_anticipo',
+               ]);
+        })->whereDoesntHave('categoria', function ($cq) {
+            $cq->where('categoria', 'Anticipos a Operadores por Comprobar');
+        });
+    }
+
     public function getGastosPorPagarConsolidados(int $idEmpresa)
     {
-        $gastosOperadores = Gasto::with(['vinculos.vinculable', 'categoria'])
+        $gastosOperadoresQuery = Gasto::with(['vinculos.vinculable', 'categoria'])
             ->where('id_empresa', $idEmpresa)
             ->whereIn('tipo_gasto', ['operador', 'viaje'])
-            ->where('estatus', '!=', 'Pagado')
+            ->where('estatus', '!=', 'Pagado');
+
+        $this->excluirAnticiposOperador($gastosOperadoresQuery);
+
+        $gastosOperadores = $gastosOperadoresQuery
             ->get()
             ->map(function ($g) {
                 $vinculoAsignacion = $g->vinculos->firstWhere('tipo_vinculo', 'asignacion');
@@ -2704,13 +2747,15 @@ class GastosService
             ->orderBy('categoria')
             ->get(['id', 'categoria']);
 
-        // 2. Obtener gastos en el periodo que no estén cancelados
+        // 2. Obtener gastos en el periodo que no estén cancelados (excluyendo anticipos de operador por comprobar)
         $query = Gasto::with(['categoria', 'conceptoCatalogo'])
             ->where('estatus', '!=', 'cancelado')
             ->whereBetween('fecha_gasto', [
                 $fechaInicio->format('Y-m-d'),
                 $fechaFin->format('Y-m-d')
             ]);
+
+        $this->excluirAnticiposOperador($query);
 
         if (!empty($idEmpresa) && $idEmpresa != 0) {
             $query->where('id_empresa', $idEmpresa);
@@ -2908,5 +2953,196 @@ class GastosService
 
             return $count;
         });
+    }
+
+    /**
+     * SDD-041: Control informativo de Dinero de Viaje (Anticipos a Operadores).
+     * Permite rastrear el destino de cada peso entregado (comprobado, descontado de sueldo,
+     * excedente reembolsado, enviado a préstamo o devuelto a banco) sin inflar el Total de Gastos.
+     */
+    public function obtenerControlDineroViaje(
+        int $idEmpresa,
+        ?string $from = null,
+        ?string $to = null,
+        ?string $estatusFiltro = null,
+        ?string $search = null
+    ): array {
+        $fechaInicio = !empty($from) ? Carbon::parse($from)->startOfDay() : now()->startOfMonth();
+        $fechaFin = !empty($to) ? Carbon::parse($to)->endOfDay() : now()->endOfMonth();
+
+        // 1. Entregas registradas en dinero_contenedor (viajes activos, liquidados o devueltos a banco)
+        $dineros = DB::table('dinero_contenedor as dc')
+            ->join('docum_cotizacion as doc', 'doc.id', '=', 'dc.id_contenedor')
+            ->join('cotizaciones as c', 'c.id', '=', 'doc.id_cotizacion')
+            ->leftJoin('asignaciones as a', 'a.id_contenedor', '=', 'doc.id')
+            ->leftJoin('operadores as op', 'op.id', '=', 'a.id_operador')
+            ->leftJoin('bancos as b', 'b.id', '=', 'dc.id_banco')
+            ->where('c.id_empresa', $idEmpresa)
+            ->whereBetween(DB::raw('COALESCE(dc.fecha_entrega_monto, DATE(dc.created_at))'), [
+                $fechaInicio->format('Y-m-d'),
+                $fechaFin->format('Y-m-d'),
+            ])
+            ->select(
+                'dc.id_contenedor',
+                'doc.id_cotizacion',
+                'doc.num_contenedor',
+                'a.id as asignacion_id',
+                'a.sueldo_viaje',
+                'a.estatus_pagado',
+                'op.nombre as operador',
+                DB::raw('MIN(COALESCE(dc.fecha_entrega_monto, DATE(dc.created_at))) as fecha'),
+                DB::raw('MAX(b.nombre_banco) as banco'),
+                DB::raw('SUM(CASE WHEN dc.monto > 0 THEN dc.monto ELSE 0 END) as entregado_bruto'),
+                DB::raw('SUM(dc.monto) as entregado_neto')
+            )
+            ->groupBy('dc.id_contenedor', 'doc.id_cotizacion', 'doc.num_contenedor', 'a.id', 'a.sueldo_viaje', 'a.estatus_pagado', 'op.nombre')
+            ->get();
+
+        $cotizacionIds = $dineros->pluck('id_cotizacion')->filter()->unique()->values();
+        $contenedorIds = $dineros->pluck('id_contenedor')->filter()->unique()->values();
+
+        $viaticosPorCot = $cotizacionIds->isNotEmpty()
+            ? DB::table('viaticos_operadores')
+                ->whereIn('id_cotizacion', $cotizacionIds)
+                ->whereNull('deleted_at')
+                ->select('id_cotizacion', DB::raw('SUM(monto) as total_comprobado'))
+                ->groupBy('id_cotizacion')
+                ->pluck('total_comprobado', 'id_cotizacion')
+            : collect();
+
+        $liquidacionesPorCont = $contenedorIds->isNotEmpty()
+            ? DB::table('liquidacion_contenedor')
+                ->whereIn('id_contenedor', $contenedorIds)
+                ->select('id_contenedor', DB::raw('SUM(total_pagado) as total_pagado'), DB::raw('COUNT(*) as num_liq'))
+                ->groupBy('id_contenedor')
+                ->get()
+                ->keyBy('id_contenedor')
+            : collect();
+
+        $filas = collect();
+
+        foreach ($dineros as $row) {
+            $entregadoBruto = round((float) $row->entregado_bruto, 2);
+            $entregadoNeto = round((float) $row->entregado_neto, 2);
+            if ($entregadoBruto <= 0 && $entregadoNeto <= 0) {
+                continue;
+            }
+
+            $comprobado = round((float) ($viaticosPorCot[$row->id_cotizacion] ?? 0), 2);
+            $liq = $liquidacionesPorCont->get($row->id_contenedor);
+            $estaLiquidado = ($row->estatus_pagado === 'Pagado') || ($liq && (int) $liq->num_liq > 0);
+
+            if ($entregadoNeto <= 0.009) {
+                $filas->push([
+                    'fecha' => $row->fecha,
+                    'contenedor' => $row->num_contenedor ?: 'N/A',
+                    'operador' => $row->operador ?: 'Sin operador',
+                    'banco' => $row->banco ?: '-',
+                    'sueldo' => round((float) ($row->sueldo_viaje ?? 0), 2),
+                    'entregado' => $entregadoBruto,
+                    'comprobado' => 0.0,
+                    'descontado_sueldo' => 0.0,
+                    'excedente' => 0.0,
+                    'enviado_prestamo' => 0.0,
+                    'devuelto_banco' => $entregadoBruto,
+                    'pendiente' => 0.0,
+                    'estatus' => 'Devuelto a Banco',
+                ]);
+                continue;
+            }
+
+            $aplicadoAnticipo = min($entregadoNeto, $comprobado);
+            $excedente = max(0.0, round($comprobado - $entregadoNeto, 2));
+
+            if ($estaLiquidado) {
+                $descontadoSueldo = max(0.0, round($entregadoNeto - $aplicadoAnticipo, 2));
+                $pendiente = 0.0;
+                $estatus = 'Liquidado';
+            } else {
+                $descontadoSueldo = 0.0;
+                $pendiente = max(0.0, round($entregadoNeto - $aplicadoAnticipo, 2));
+                $estatus = $pendiente > 0 ? 'En curso' : 'Comprobado';
+            }
+
+            $filas->push([
+                'fecha' => $row->fecha,
+                'contenedor' => $row->num_contenedor ?: 'N/A',
+                'operador' => $row->operador ?: 'Sin operador',
+                'banco' => $row->banco ?: '-',
+                'sueldo' => round((float) ($row->sueldo_viaje ?? 0), 2),
+                'entregado' => $entregadoNeto,
+                'comprobado' => $comprobado,
+                'descontado_sueldo' => $descontadoSueldo,
+                'excedente' => $excedente,
+                'enviado_prestamo' => 0.0,
+                'devuelto_banco' => 0.0,
+                'pendiente' => $pendiente,
+                'estatus' => $estatus,
+            ]);
+        }
+
+        // 2. Dinero de viaje de planeaciones anuladas convertido a Préstamo del operador
+        $prestamosCancelados = \App\Models\Prestamo::with(['operador', 'movimientoBanco'])
+            ->where('origen_tipo', 'planeacion_cancelada')
+            ->whereHas('operador', fn ($q) => $q->where('id_empresa', $idEmpresa))
+            ->whereBetween('fecha_prestamo', [$fechaInicio->format('Y-m-d'), $fechaFin->format('Y-m-d')])
+            ->get();
+
+        foreach ($prestamosCancelados as $p) {
+            $montoP = round((float) $p->cantidad, 2);
+            if ($montoP <= 0) {
+                continue;
+            }
+            $etiqueta = $p->etiqueta_origen ?: ($p->movimientoBanco?->concepto ?: 'Viaje cancelado');
+            $contenedorTxt = preg_replace('/^.*cancelado\s+/i', '', trim((string) $etiqueta));
+            $contenedorTxt = trim((string) rtrim($contenedorTxt, ')')) ?: ('Préstamo #' . $p->id);
+
+            $filas->push([
+                'fecha' => $p->fecha_prestamo ? Carbon::parse($p->fecha_prestamo)->format('Y-m-d') : $p->created_at?->format('Y-m-d'),
+                'contenedor' => $contenedorTxt,
+                'operador' => $p->operador?->nombre ?: 'Sin operador',
+                'banco' => '-',
+                'sueldo' => 0.0,
+                'entregado' => $montoP,
+                'comprobado' => 0.0,
+                'descontado_sueldo' => 0.0,
+                'excedente' => 0.0,
+                'enviado_prestamo' => $montoP,
+                'devuelto_banco' => 0.0,
+                'pendiente' => 0.0,
+                'estatus' => 'Enviado a Préstamo',
+            ]);
+        }
+
+        if (!empty($estatusFiltro) && $estatusFiltro !== 'todos') {
+            $filas = $filas->filter(fn ($f) => $f['estatus'] === $estatusFiltro)->values();
+        }
+
+        if (!empty($search)) {
+            $needle = mb_strtolower(trim($search));
+            $filas = $filas->filter(function ($f) use ($needle) {
+                return str_contains(mb_strtolower((string) ($f['contenedor'] ?? '')), $needle)
+                    || str_contains(mb_strtolower((string) ($f['operador'] ?? '')), $needle)
+                    || str_contains(mb_strtolower((string) ($f['estatus'] ?? '')), $needle)
+                    || str_contains(mb_strtolower((string) ($f['banco'] ?? '')), $needle);
+            })->values();
+        }
+
+        $filas = $filas->sortByDesc('fecha')->values();
+
+        return [
+            'filas' => $filas->all(),
+            'resumen' => [
+                'entregado' => round((float) $filas->sum('entregado'), 2),
+                'comprobado' => round((float) $filas->sum('comprobado'), 2),
+                'descontado_sueldo' => round((float) $filas->sum('descontado_sueldo'), 2),
+                'excedente' => round((float) $filas->sum('excedente'), 2),
+                'enviado_prestamo' => round((float) $filas->sum('enviado_prestamo'), 2),
+                'devuelto_banco' => round((float) $filas->sum('devuelto_banco'), 2),
+                'pendiente' => round((float) $filas->sum('pendiente'), 2),
+            ],
+            'from' => $fechaInicio->format('Y-m-d'),
+            'to' => $fechaFin->format('Y-m-d'),
+        ];
     }
 }

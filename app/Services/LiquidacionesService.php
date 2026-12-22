@@ -217,7 +217,7 @@ class LiquidacionesService
                     (
                         a.sueldo_viaje
                         - IFNULL(dc.total_dinero,0)
-                        + IFNULL(lc.justificado,0)
+                        + IFNULL(j.total_justificado,0)
                     ) - IFNULL(lc.pagado,0)
                 as saldo_real')
             )
@@ -293,6 +293,144 @@ class LiquidacionesService
     }
 
     /**
+     * SDD-041: Centraliza el cálculo real en backend de cuánto de un viático comprobado
+     * se cubre con el saldo disponible de dinero de viaje (anticipo) y cuánto excede
+     * (puesto de la bolsa del operador, pendiente de reembolso en liquidación).
+     * Reutilizado por justificarGasto(), justificarGastosMultiples() y App Móvil.
+     */
+    public function sincronizarGastosViatico(
+        ViaticosOperador $viaticoEntidad,
+        DocumCotizacion $documCotizacion,
+        Asignaciones $asignacion,
+        int $idEmpresa,
+        ?int $userId = null
+    ): void {
+        $totalDineroViaje = (float) DineroContenedor::where('id_contenedor', $documCotizacion->id)->sum('monto');
+        if ($totalDineroViaje <= 0 && (float) ($asignacion->dinero_viaje ?? 0) > 0) {
+            $totalDineroViaje = (float) $asignacion->dinero_viaje;
+        }
+
+        $yaJustificadoPrevio = (float) ViaticosOperador::where('id_cotizacion', $documCotizacion->id_cotizacion)
+            ->where('id', '!=', $viaticoEntidad->id)
+            ->sum('monto');
+
+        $disponibleAnticipo = max(0.0, round($totalDineroViaje - $yaJustificadoPrevio, 2));
+        $montoJustificacion = round((float) $viaticoEntidad->monto, 2);
+        $montoPrincipal = round(min($montoJustificacion, $disponibleAnticipo), 2);
+        $montoExcedente = max(0.0, round($montoJustificacion - $montoPrincipal, 2));
+
+        $vinculosBase = array_values(array_filter([
+            [
+                'tipo_vinculo' => 'cotizacion',
+                'vinculable_type' => Cotizaciones::class,
+                'vinculable_id' => $documCotizacion->id_cotizacion,
+            ],
+            [
+                'tipo_vinculo' => 'contenedor',
+                'vinculable_type' => DocumCotizacion::class,
+                'vinculable_id' => $documCotizacion->id,
+            ],
+            [
+                'tipo_vinculo' => 'asignacion',
+                'vinculable_type' => Asignaciones::class,
+                'vinculable_id' => $asignacion->id,
+            ],
+            $asignacion->id_operador ? [
+                'tipo_vinculo' => 'operador',
+                'vinculable_type' => Operador::class,
+                'vinculable_id' => $asignacion->id_operador,
+            ] : null,
+        ]));
+
+        $fechaGasto = $viaticoEntidad->fecha_comprobante ?: Carbon::now();
+        $conceptoBase = $viaticoEntidad->descripcion_gasto ?: 'Gasto de viaje comprobado';
+
+        // 1. Parte cubierta por el dinero de viaje (anticipo)
+        $gastoOp = Gasto::where('origen_legacy', 'viaticos_operadores')
+            ->where('origen_legacy_id', $viaticoEntidad->id)
+            ->first();
+
+        if ($montoPrincipal > 0) {
+            if ($gastoOp) {
+                $gastoOp->update([
+                    'monto_total' => $montoPrincipal,
+                    'concepto' => $conceptoBase,
+                ]);
+            } else {
+                $gastoOp = $this->gastosService->registrar([
+                    'id_empresa' => $idEmpresa,
+                    'concepto' => $conceptoBase,
+                    'monto_total' => $montoPrincipal,
+                    'tipo_gasto' => 'operador',
+                    'estatus' => 'pagado',
+                    'fecha_gasto' => $fechaGasto,
+                    'origen_modulo' => 'liquidacion_operador',
+                    'origen_legacy' => 'viaticos_operadores',
+                    'origen_legacy_id' => $viaticoEntidad->id,
+                    'user_id' => $userId,
+                    'vinculos' => $vinculosBase,
+                    'imputaciones' => [[
+                        'fecha_imputacion' => $fechaGasto,
+                        'tipo_imputacion' => 'viaje',
+                        'imputable_type' => Asignaciones::class,
+                        'imputable_id' => $asignacion->id,
+                        'monto_imputado' => $montoPrincipal,
+                        'origen' => 'directo',
+                    ]],
+                ]);
+            }
+            $this->operadorGastosContabilidadService->sincronizarComprobacion($viaticoEntidad, $gastoOp);
+        } elseif ($gastoOp) {
+            \App\Models\Poliza::where('origen_tipo', 'gasto_comprobacion_operador')->where('origen_id', $gastoOp->id)->delete();
+            $gastoOp->pagos()->delete();
+            $gastoOp->update(['estatus' => 'cancelado']);
+            $gastoOp->delete();
+        }
+
+        // 2. Parte excedente (operador puso de su propio dinero -> reembolso en liquidación)
+        $excedenteGasto = Gasto::where('origen_legacy', 'viaticos_operadores_excedente')
+            ->where('origen_legacy_id', $viaticoEntidad->id)
+            ->first();
+
+        if ($montoExcedente > 0) {
+            if ($excedenteGasto) {
+                $excedenteGasto->update([
+                    'monto_total' => $montoExcedente,
+                    'concepto' => $conceptoBase . ' ** Excedente',
+                ]);
+            } else {
+                $excedenteGasto = $this->gastosService->registrar([
+                    'id_empresa' => $idEmpresa,
+                    'concepto' => $conceptoBase . ' ** Excedente',
+                    'monto_total' => $montoExcedente,
+                    'tipo_gasto' => 'operador',
+                    'estatus' => 'pendiente_pago',
+                    'fecha_gasto' => $fechaGasto,
+                    'origen_modulo' => 'liquidacion_operador',
+                    'origen_legacy' => 'viaticos_operadores_excedente',
+                    'origen_legacy_id' => $viaticoEntidad->id,
+                    'user_id' => $userId,
+                    'vinculos' => $vinculosBase,
+                    'imputaciones' => [[
+                        'fecha_imputacion' => $fechaGasto,
+                        'tipo_imputacion' => 'viaje',
+                        'imputable_type' => Asignaciones::class,
+                        'imputable_id' => $asignacion->id,
+                        'monto_imputado' => $montoExcedente,
+                        'origen' => 'directo',
+                    ]],
+                ]);
+            }
+            $this->operadorGastosContabilidadService->sincronizarExcedenteComprobacion($viaticoEntidad, $excedenteGasto);
+        } elseif ($excedenteGasto) {
+            \App\Models\Poliza::where('origen_tipo', 'gasto_comprobacion_excedente_operador')->where('origen_id', $excedenteGasto->id)->delete();
+            $excedenteGasto->pagos()->delete();
+            $excedenteGasto->update(['estatus' => 'cancelado']);
+            $excedenteGasto->delete();
+        }
+    }
+
+    /**
      * Justifica un gasto individual de viático para un contenedor y sincroniza con el módulo de gastos.
      */
     public function justificarGasto(array $data, $user): void
@@ -306,110 +444,16 @@ class LiquidacionesService
             $viaticoEntidad = ViaticosOperador::create([
                 "id_cotizacion" => $documCotizacion->id_cotizacion,
                 "descripcion_gasto" => $data['txtDescripcion'],
-                "monto" => $data['montoJustificacion']
+                "monto" => $data['montoJustificacion'],
+                "fecha_comprobante" => Carbon::now(),
             ]);
 
             Asignaciones::where('id_contenedor', $documCotizacion->id)->update([
-                "restante_pago_operador" => DB::raw('restante_pago_operador + ' . $data['montoJustificacion'])
+                "restante_pago_operador" => DB::raw('restante_pago_operador + ' . number_format((float) $data['montoJustificacion'], 2, '.', ''))
             ]);
 
-            $asignacion = Asignaciones::where('id_contenedor', $documCotizacion->id)->first();
-            $sinJustificar = (float) ($data['sinJustificar'] ?? 0);
-            $montoPrincipal = ($data['montoJustificacion'] > $sinJustificar) ? $sinJustificar : $data['montoJustificacion'];
-
-            $gasto = $this->gastosService->registrar([
-                'id_empresa' => $idEmpresa,
-                'concepto' => $data['txtDescripcion'],
-                'monto_total' => $montoPrincipal,
-                'tipo_gasto' => 'operador',
-                'estatus' => 'pagado',
-                'fecha_gasto' => Carbon::now(),
-                'origen_modulo' => 'liquidacion_operador',
-                'origen_legacy' => 'viaticos_operadores',
-                'origen_legacy_id' => $viaticoEntidad->id,
-                'user_id' => $user->id,
-                'vinculos' => array_filter([
-                    [
-                        'tipo_vinculo' => 'cotizacion',
-                        'vinculable_type' => Cotizaciones::class,
-                        'vinculable_id' => $documCotizacion->id_cotizacion,
-                    ],
-                    [
-                        'tipo_vinculo' => 'contenedor',
-                        'vinculable_type' => DocumCotizacion::class,
-                        'vinculable_id' => $documCotizacion->id,
-                    ],
-                    [
-                        'tipo_vinculo' => 'asignacion',
-                        'vinculable_type' => Asignaciones::class,
-                        'vinculable_id' => $asignacion->id,
-                    ],
-                    $asignacion->id_operador ? [
-                        'tipo_vinculo' => 'operador',
-                        'vinculable_type' => Operador::class,
-                        'vinculable_id' => $asignacion->id_operador,
-                    ] : null
-                ]),
-                'imputaciones' => [
-                    [
-                        'fecha_imputacion' => Carbon::now(),
-                        'tipo_imputacion' => 'viaje',
-                        'imputable_type' => Asignaciones::class,
-                        'imputable_id' => $asignacion->id,
-                        'monto_imputado' => $montoPrincipal,
-                        'origen' => 'directo',
-                    ]
-                ]
-            ]);
-            $this->operadorGastosContabilidadService->sincronizarComprobacion($viaticoEntidad, $gasto);
-
-            if ($data['montoJustificacion'] > $sinJustificar) {
-                $excedenteGasto = $this->gastosService->registrar([
-                    'id_empresa' => $idEmpresa,
-                    'concepto' => $data['txtDescripcion'] . " ** Excedente",
-                    'monto_total' => $data['montoJustificacion'] - $sinJustificar,
-                    'tipo_gasto' => 'operador',
-                    'estatus' => 'pendiente_pago',
-                    'fecha_gasto' => Carbon::now(),
-                    'origen_modulo' => 'liquidacion_operador',
-                    'origen_legacy' => 'viaticos_operadores_excedente',
-                    'origen_legacy_id' => $viaticoEntidad->id,
-                    'user_id' => $user->id,
-                    'vinculos' => array_filter([
-                        [
-                            'tipo_vinculo' => 'cotizacion',
-                            'vinculable_type' => Cotizaciones::class,
-                            'vinculable_id' => $documCotizacion->id_cotizacion,
-                        ],
-                        [
-                            'tipo_vinculo' => 'contenedor',
-                            'vinculable_type' => DocumCotizacion::class,
-                            'vinculable_id' => $documCotizacion->id,
-                        ],
-                        [
-                            'tipo_vinculo' => 'asignacion',
-                            'vinculable_type' => Asignaciones::class,
-                            'vinculable_id' => $asignacion->id,
-                        ],
-                        $asignacion->id_operador ? [
-                            'tipo_vinculo' => 'operador',
-                            'vinculable_type' => Operador::class,
-                            'vinculable_id' => $asignacion->id_operador,
-                        ] : null
-                    ]),
-                    'imputaciones' => [
-                        [
-                            'fecha_imputacion' => Carbon::now(),
-                            'tipo_imputacion' => 'viaje',
-                            'imputable_type' => Asignaciones::class,
-                            'imputable_id' => $asignacion->id,
-                            'monto_imputado' => $data['montoJustificacion'] - $sinJustificar,
-                            'origen' => 'directo',
-                        ]
-                    ]
-                ]);
-                $this->operadorGastosContabilidadService->sincronizarExcedenteComprobacion($viaticoEntidad, $excedenteGasto);
-            }
+            $asignacion = Asignaciones::where('id_contenedor', $documCotizacion->id)->firstOrFail();
+            $this->sincronizarGastosViatico($viaticoEntidad, $documCotizacion, $asignacion, (int) $idEmpresa, $user->id);
         });
     }
 
@@ -474,125 +518,8 @@ class LiquidacionesService
                 }
 
                 $asignacion = Asignaciones::where('id_contenedor', $documCotizacion->id)->first();
-                $montoJustificacion = (float) $item['monto'];
-                $sinJustificar = (float) ($asignacion->restante_pago_operador ?? 0);
-
-                $gastoOp = Gasto::where('origen_legacy', 'viaticos_operadores')
-                    ->where('origen_legacy_id', $viaticoEntidad->id)
-                    ->first();
-
-                $montoPrincipal = ($montoJustificacion > $sinJustificar) ? $sinJustificar : $montoJustificacion;
-
-                if ($gastoOp) {
-                    $gastoOp->update([
-                        "monto_total" => $montoPrincipal,
-                        "concepto" => $item['motivo'],
-                    ]);
-                } else {
-                    $gastoOp = $this->gastosService->registrar([
-                        'id_empresa' => $idEmpresa,
-                        'concepto' => $item['motivo'],
-                        'monto_total' => $montoPrincipal,
-                        'tipo_gasto' => 'operador',
-                        'estatus' => 'pagado',
-                        'fecha_gasto' => Carbon::now(),
-                        'origen_modulo' => 'liquidacion_operador',
-                        'origen_legacy' => 'viaticos_operadores',
-                        'origen_legacy_id' => $viaticoEntidad->id,
-                        'user_id' => $user->id,
-                        'vinculos' => array_filter([
-                            [
-                                'tipo_vinculo' => 'cotizacion',
-                                'vinculable_type' => Cotizaciones::class,
-                                'vinculable_id' => $documCotizacion->id_cotizacion,
-                            ],
-                            [
-                                'tipo_vinculo' => 'contenedor',
-                                'vinculable_type' => DocumCotizacion::class,
-                                'vinculable_id' => $documCotizacion->id,
-                            ],
-                            [
-                                'tipo_vinculo' => 'asignacion',
-                                'vinculable_type' => Asignaciones::class,
-                                'vinculable_id' => $asignacion->id,
-                            ],
-                            $asignacion->id_operador ? [
-                                'tipo_vinculo' => 'operador',
-                                'vinculable_type' => Operador::class,
-                                'vinculable_id' => $asignacion->id_operador,
-                            ] : null
-                        ]),
-                        'imputaciones' => [
-                            [
-                                'fecha_imputacion' => Carbon::now(),
-                                'tipo_imputacion' => 'viaje',
-                                'imputable_type' => Asignaciones::class,
-                                'imputable_id' => $asignacion->id,
-                                'monto_imputado' => $montoPrincipal,
-                                'origen' => 'directo',
-                            ]
-                        ]
-                    ]);
-                }
-                $this->operadorGastosContabilidadService->sincronizarComprobacion($viaticoEntidad, $gastoOp);
-
-                if ($montoJustificacion > $sinJustificar) {
-                    $excedenteGasto = Gasto::where('origen_legacy', 'viaticos_operadores_excedente')
-                        ->where('origen_legacy_id', $viaticoEntidad->id)
-                        ->first();
-
-                    if ($excedenteGasto) {
-                        $excedenteGasto->update([
-                            'monto_total' => $montoJustificacion - $sinJustificar,
-                            'concepto' => $item['motivo'] . " **Excedente",
-                        ]);
-                    } else {
-                        $excedenteGasto = $this->gastosService->registrar([
-                            'id_empresa' => $idEmpresa,
-                            'concepto' => $item['motivo'] . " **Excedente",
-                            'monto_total' => $montoJustificacion - $sinJustificar,
-                            'tipo_gasto' => 'operador',
-                            'estatus' => 'pendiente_pago',
-                            'fecha_gasto' => Carbon::now(),
-                            'origen_modulo' => 'liquidacion_operador',
-                            'origen_legacy' => 'viaticos_operadores_excedente',
-                            'origen_legacy_id' => $viaticoEntidad->id,
-                            'user_id' => $user->id,
-                            'vinculos' => array_filter([
-                                [
-                                    'tipo_vinculo' => 'cotizacion',
-                                    'vinculable_type' => Cotizaciones::class,
-                                    'vinculable_id' => $documCotizacion->id_cotizacion,
-                                ],
-                                [
-                                    'tipo_vinculo' => 'contenedor',
-                                    'vinculable_type' => DocumCotizacion::class,
-                                    'vinculable_id' => $documCotizacion->id,
-                                ],
-                                [
-                                    'tipo_vinculo' => 'asignacion',
-                                    'vinculable_type' => Asignaciones::class,
-                                    'vinculable_id' => $asignacion->id,
-                                ],
-                                $asignacion->id_operador ? [
-                                    'tipo_vinculo' => 'operador',
-                                    'vinculable_type' => Operador::class,
-                                    'vinculable_id' => $asignacion->id_operador,
-                                ] : null
-                            ]),
-                            'imputaciones' => [
-                                [
-                                    'fecha_imputacion' => Carbon::now(),
-                                    'tipo_imputacion' => 'viaje',
-                                    'imputable_type' => Asignaciones::class,
-                                    'imputable_id' => $asignacion->id,
-                                    'monto_imputado' => $montoJustificacion - $sinJustificar,
-                                    'origen' => 'directo',
-                                ]
-                            ]
-                        ]);
-                    }
-                    $this->operadorGastosContabilidadService->sincronizarExcedenteComprobacion($viaticoEntidad, $excedenteGasto);
+                if ($asignacion && $viaticoEntidad) {
+                    $this->sincronizarGastosViatico($viaticoEntidad, $documCotizacion, $asignacion, (int) $idEmpresa, $user->id);
                 }
             }
         });
@@ -1385,8 +1312,22 @@ class LiquidacionesService
                     $asignacion->fecha_pago_operador = null;
                     $asignacion->save();
 
-                    // Limpiar únicamente los registros de pago de gastos generados por esta liquidación
+                    // Limpiar los registros de pago de gastos generados por esta liquidación (viáticos, excedentes y sueldo)
                     GastoPago::where('referencia', 'LIQUIDACION_' . $id)->delete();
+                    GastoPago::where('referencia', 'like', 'LIQ-' . $id . '-ASIG-' . $asignacion->id . '%')->delete();
+
+                    // Recalcular estatus del gasto de sueldo del operador
+                    $gastoSueldo = Gasto::where('origen_legacy', 'asignacion_sueldo_operador')
+                        ->where('origen_legacy_id', $asignacion->id)
+                        ->first();
+                    if ($gastoSueldo) {
+                        $pagadoSueldo = (float) $gastoSueldo->pagos()->where('estatus', 'aplicado')->sum('monto');
+                        $gastoSueldo->update([
+                            'estatus' => $pagadoSueldo <= 0.001
+                                ? 'pendiente_pago'
+                                : ($pagadoSueldo + 0.001 >= (float) $gastoSueldo->monto_total ? 'pagado' : 'pagado_parcial'),
+                        ]);
+                    }
 
                     // Si existían gastos de excedente asociados, se regresan a pendiente_pago
                     $gastosExcedente = Gasto::where('origen_legacy', 'viaticos_operadores_excedente')

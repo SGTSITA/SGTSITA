@@ -176,9 +176,9 @@ class PlaneacionService
                         $movimientoBanco->save();
 
                         try {
-                            app(\App\Services\PolizaService::class)->contabilizarPrestamoOperador($prestamo);
+                            app(\App\Services\PolizaService::class)->reclasificarAnticipoAPrestamo($prestamo, $movimientoBanco);
                         } catch (\Throwable $tPol) {
-                            Log::warning('No se pudo generar póliza de préstamo al anular planeación: ' . $tPol->getMessage());
+                            Log::warning('No se pudo reclasificar póliza de anticipo a préstamo al anular planeación: ' . $tPol->getMessage());
                         }
                     } else {
                         // Se devolvió el dinero al banco: cancelamos movimiento bancario
@@ -214,13 +214,17 @@ class PlaneacionService
             if ($asignaciones) {
                 $idTracto = $asignaciones->id_camion ?: $asignaciones->id_equipo;
                 $gastosUnified = Gasto::where(function ($query) use ($asignaciones) {
-                    $query->where('origen_legacy', 'like', 'asignacion_planeacion%')
+                    $query->where(function ($q) use ($asignaciones) {
+                        $q->where('origen_legacy', 'like', 'asignacion_planeacion%')
                           ->where('origen_legacy_id', $asignaciones->id);
-                })->orWhereHas('vinculos', function ($q) use ($asignaciones) {
-                    $q->where('vinculable_type', Asignaciones::class)
-                      ->where('vinculable_id', $asignaciones->id);
+                    })->orWhere(function ($q) use ($asignaciones) {
+                        $q->whereIn('origen_legacy', ['asignacion_sueldo_operador', 'asignacion_anticipo_operador'])
+                          ->where('origen_legacy_id', $asignaciones->id);
+                    })->orWhereHas('vinculos', function ($q) use ($asignaciones) {
+                        $q->where('vinculable_type', Asignaciones::class)
+                          ->where('vinculable_id', $asignaciones->id);
+                    });
                 })
-                ->where('tipo_gasto', '!=', 'sueldo')
                 ->get();
 
                 // Snapshot de litros y evidencia por gasto de diésel (trazabilidad multi-viaje)
@@ -303,6 +307,16 @@ class PlaneacionService
                             $pago->update(['estatus' => 'cancelado']);
                         }
                     }
+                    // Cancelar pólizas contables asociadas al gasto de sueldo o viáticos comprobados del viaje anulado
+                    if (in_array($g->origen_legacy, ['asignacion_sueldo_operador', 'viaticos_operadores', 'viaticos_operadores_excedente'], true)) {
+                        \App\Models\Poliza::whereIn('origen_tipo', [
+                            'sueldo_operador_devengado',
+                            'gasto_comprobacion_operador',
+                            'gasto_comprobacion_excedente_operador',
+                        ])->where('origen_id', $g->id)->delete();
+                    }
+
+                    $g->update(['estatus' => 'cancelado']);
                     $g->vinculos()->delete();
                     $g->imputaciones()->delete();
                     $g->delete();

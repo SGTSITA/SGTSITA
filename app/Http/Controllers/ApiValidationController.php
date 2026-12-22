@@ -901,54 +901,19 @@ class ApiValidationController extends Controller
                 // 2. Incrementar restante_pago_operador en asignaciones
                 $asignacion->increment('restante_pago_operador', $gasto['monto']);
 
-                // 3. Sincronizar en el ledged/servicio de gastos
+                // 3. Sincronizar en el servicio de gastos y contabilidad (SDD-041: separa anticipo vs excedente)
                 try {
-                    $idEmpresa = $asignacion->id_empresa ?? $user->id_empresa;
-
-                    app(\App\Services\GastosService::class)->registrar([
-                        'id_empresa' => $idEmpresa,
-                        'concepto' => $gasto['concepto'],
-                        'monto_total' => $gasto['monto'],
-                        'tipo_gasto' => 'operador',
-                        'estatus' => 'pagado',
-                        'fecha_gasto' => \Carbon\Carbon::now(),
-                        'origen_modulo' => 'liquidacion_operador',
-                        'origen_legacy' => 'viaticos_operadores',
-                        'origen_legacy_id' => $viaticoEntidad->id,
-                        'user_id' => $user->id,
-                        'vinculos' => array_filter([
-                            [
-                                'tipo_vinculo' => 'cotizacion',
-                                'vinculable_type' => \App\Models\Cotizaciones::class,
-                                'vinculable_id' => $idCotizacion,
-                            ],
-                            [
-                                'tipo_vinculo' => 'contenedor',
-                                'vinculable_type' => \App\Models\DocumCotizacion::class,
-                                'vinculable_id' => $asignacion->id_contenedor,
-                            ],
-                            [
-                                'tipo_vinculo' => 'asignacion',
-                                'vinculable_type' => \App\Models\Asignaciones::class,
-                                'vinculable_id' => $asignacion->id,
-                            ],
-                            $asignacion->id_operador ? [
-                                'tipo_vinculo' => 'operador',
-                                'vinculable_type' => \App\Models\Operador::class,
-                                'vinculable_id' => $asignacion->id_operador,
-                            ] : null
-                        ]),
-                        'imputaciones' => [
-                            [
-                                'fecha_imputacion' => \Carbon\Carbon::now(),
-                                'tipo_imputacion' => 'viaje',
-                                'imputable_type' => \App\Models\Asignaciones::class,
-                                'imputable_id' => $asignacion->id,
-                                'monto_imputado' => $gasto['monto'],
-                                'origen' => 'directo',
-                            ]
-                        ]
-                    ]);
+                    $idEmpresa = (int) ($asignacion->id_empresa ?? $user->id_empresa);
+                    $documCotizacion = \App\Models\DocumCotizacion::find($asignacion->id_contenedor);
+                    if ($documCotizacion) {
+                        app(\App\Services\LiquidacionesService::class)->sincronizarGastosViatico(
+                            $viaticoEntidad,
+                            $documCotizacion,
+                            $asignacion,
+                            $idEmpresa,
+                            $user->id
+                        );
+                    }
                 } catch (\Exception $ex) {
                     Log::error("Error al registrar gasto en GastosService desde App Operador: " . $ex->getMessage());
                 }
