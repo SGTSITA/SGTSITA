@@ -594,6 +594,10 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
         Route::get('reporteria/utilidad/buscador', [App\Http\Controllers\ReporteriaController::class, 'advance_utilidad'])->name('advance_utilidad.buscador')->middleware('finanzas:3');
         Route::post('reporteria/utilidad/export', [App\Http\Controllers\ReporteriaController::class, 'export_utilidad'])->name('export_utilidad.export')->middleware('finanzas:3');
 
+        Route::get('reporteria/comparativo', [App\Http\Controllers\ReporteriaComparativoController::class, 'index'])->name('reporteria.comparativo.index');
+        Route::post('reporteria/comparativo/data', [App\Http\Controllers\ReporteriaComparativoController::class, 'data'])->name('reporteria.comparativo.data');
+        Route::post('reporteria/comparativo/export', [App\Http\Controllers\ReporteriaComparativoController::class, 'export'])->name('reporteria.comparativo.export');
+
         Route::get('reporteria/documentos', [App\Http\Controllers\ReporteriaController::class, 'index_documentos'])->name('index_documentos.reporteria');
         Route::get('reporteria/documentos/buscador', [App\Http\Controllers\ReporteriaController::class, 'advance_documentos'])->name('advance_documentos.buscador');
         Route::post('reporteria/documentos/export', [App\Http\Controllers\ReporteriaController::class, 'export_documentos'])->name('export_documentos.export');

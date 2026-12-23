@@ -379,6 +379,14 @@
                                 </a>
                             @endcan
 
+                            @if ((int) (auth()->user()->es_admin ?? 0) === 1 || auth()->user()->can('compartivo-costos'))
+                                <a class="nav-link {{ Request::is('reporteria/comparativo*') ? 'show' : '' }}"
+                                    href="{{ route('reporteria.comparativo.index') }}">
+                                    <span class="sidenav-mini-icon"> C </span>
+                                    <span class="sidenav-normal">Reporte Comparativo</span>
+                                </a>
+                            @endif
+
                             @can('reportes-documentos')
                                 <a class="nav-link {{ Request::is('reporteria/documentos*') ? 'show' : '' }}"
                                     href="{{ route('index_documentos.reporteria') }}">
