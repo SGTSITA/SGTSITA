@@ -2,6 +2,7 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Seeder Empresa `FORJA` (`database/seeders/ForjaEmpresaSeeder.php`):** idempotente en `DB::transaction()`; crea empresa `FORJA` con fila dedicada en `configuracion` y 18 roles base en `cat_empresa_cuentas_config`, inserta un nuevo registro de operador clonando `ISAAC MENDEZ MENDOZA` (origen ID `1085` intacto) y crea usuario `forja@sgt.com` con rol Spatie `Admin` (`es_admin = 0`, preservando contraseña si ya existe).
 - **Regla operativa crítica (Caché GPS en QA/Prod):** NUNCA ejecutar `php artisan optimize:clear` ni `php artisan cache:clear` en QA/Producción porque borra los tokens y guards de rate-limit GPS (Global GPS / Sitrack / Telcel), provocando ráfagas a `/api/auth` y bloqueo de IP del servidor. Usar únicamente `route:clear`, `view:clear` y `config:clear`.
 - **Spec 042 (Reporte Comparativo Precio de Venta vs Precio de Costo — `/reporteria/comparativo`, permiso `compartivo-costos`):**
   - Migración idempotente `2026_12_22_165000_add_permission_compartivo_costos.php` ejecutada (crea permiso Spatie `compartivo-costos` en módulo `Reporteria` y lo asigna a roles admin).
