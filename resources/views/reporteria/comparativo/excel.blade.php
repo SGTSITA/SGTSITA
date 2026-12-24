@@ -17,8 +17,8 @@
             <th>Cliente</th>
             <th>Proveedor</th>
             <th>Estado de Cuenta</th>
-            <th>Precio de Venta</th>
-            <th>Precio de Costo</th>
+            <th>Precio Venta (Cotización)</th>
+            <th>Precio Costo (Proveedor)</th>
             @if ($mostrarDiferencia)
                 <th>Diferencia</th>
                 <th>% Margen</th>

@@ -117,6 +117,14 @@ class ReporteriaComparativoService
             'ec.id as estado_cuenta_id',
             'ec.numero as estado_cuenta_numero',
             'c.total',
+            'a.precio as prov_precio',
+            'a.burreo as prov_burreo',
+            'a.maniobra as prov_maniobra',
+            'a.estadia as prov_estadia',
+            'a.otro as prov_otro',
+            'a.total_tonelada as prov_total_tonelada',
+            'a.iva as prov_iva',
+            'a.retencion as prov_retencion',
             'a.total_proveedor',
             'a.sueldo_viaje',
             'c.estatus_pago',
@@ -137,6 +145,58 @@ class ReporteriaComparativoService
                 ->whereIn('c.referencia_full', $refsFull)
                 ->where('c.jerarquia', 'Secundario')
                 ->pluck('dc.num_contenedor', 'c.referencia_full')
+                ->all();
+        }
+
+        // Resolver totales en tiempo real desde viajes_costos (motor de edición de cotizaciones) en lote sin N+1
+        $cotIds = $registros->pluck('id_cotizacion')->filter()->unique()->values()->all();
+        $totalesViajesCostos = [];
+        $gastosCotizacionMap = [];
+
+        if (!empty($cotIds)) {
+            $conceptosSuma = ['viaje', 'burreo', 'maniobra', 'estadia', 'otro', 'sobrepeso', 'iva', 'retencion'];
+            $vcRows = DB::table('viajes_cotizacion as vcot')
+                ->join('viajes as v', 'v.id', '=', 'vcot.viaje_id')
+                ->join('viajes_costos as vc', 'vc.viaje_id', '=', 'v.id')
+                ->whereIn('vcot.cotizacion_id', $cotIds)
+                ->whereIn('vc.concepto', $conceptosSuma)
+                ->select(
+                    'vcot.cotizacion_id',
+                    'v.id as viaje_id',
+                    'v.estado',
+                    'vc.concepto',
+                    'vc.monto',
+                    'vc.tipo_operacion'
+                )
+                ->orderByRaw("CASE WHEN v.estado = 'activo' THEN 0 ELSE 1 END")
+                ->orderByDesc('v.id')
+                ->get();
+
+            $viajeElegidoPorCot = [];
+            foreach ($vcRows as $vc) {
+                $cid = (int) $vc->cotizacion_id;
+                if (!isset($viajeElegidoPorCot[$cid])) {
+                    $viajeElegidoPorCot[$cid] = (int) $vc->viaje_id;
+                }
+                if ($viajeElegidoPorCot[$cid] !== (int) $vc->viaje_id) {
+                    continue;
+                }
+                $monto = (float) ($vc->monto ?? 0);
+                $signo = ($vc->concepto === 'retencion' || $vc->tipo_operacion === 'descuento') ? -1 : 1;
+                $totalesViajesCostos[$cid] = ($totalesViajesCostos[$cid] ?? 0.0) + ($signo * $monto);
+            }
+
+            // Sumar gastos de viaje / extras imputados a la cotización (mismo criterio que CotizacionesController::edit)
+            $gastosCotizacionMap = DB::table('gasto_imputaciones as gi')
+                ->join('gastos as g', 'g.id', '=', 'gi.gasto_id')
+                ->whereNull('g.deleted_at')
+                ->where('g.estatus', '!=', 'cancelado')
+                ->where('gi.tipo_imputacion', 'cotizacion')
+                ->where('gi.imputable_type', \App\Models\Cotizaciones::class)
+                ->whereIn('gi.imputable_id', $cotIds)
+                ->groupBy('gi.imputable_id')
+                ->select('gi.imputable_id', DB::raw('SUM(gi.monto_imputado) as total_gastos'))
+                ->pluck('total_gastos', 'imputable_id')
                 ->all();
         }
 
@@ -164,10 +224,31 @@ class ReporteriaComparativoService
                 ? Carbon::parse($row->fecha_referencia)
                 : Carbon::parse($fechaInicio);
 
-            $precioVenta = round((float) ($row->total ?? 0), 2);
-            $precioCosto = $esSubcontratado
-                ? round((float) ($row->total_proveedor ?? 0), 2)
-                : round((float) ($row->sueldo_viaje ?? 0), 2);
+            // Precio de Venta en tiempo real: viajes_costos (fallback a cotizaciones.total) + gastos imputados a cotización
+            $cid = (int) $row->id_cotizacion;
+            $baseVenta = isset($totalesViajesCostos[$cid]) && round($totalesViajesCostos[$cid], 2) > 0
+                ? round((float) $totalesViajesCostos[$cid], 2)
+                : round((float) ($row->total ?? 0), 2);
+            $gastosCotizacion = round((float) ($gastosCotizacionMap[$cid] ?? 0), 2);
+            $precioVenta = round($baseVenta + $gastosCotizacion, 2);
+
+            // Precio de Costo: en subcontratado calcula en tiempo real desde asignaciones (fallback a total_proveedor)
+            if ($esSubcontratado) {
+                $calcProv = round(
+                    (float) ($row->prov_precio ?? 0)
+                    + (float) ($row->prov_burreo ?? 0)
+                    + (float) ($row->prov_maniobra ?? 0)
+                    + (float) ($row->prov_estadia ?? 0)
+                    + (float) ($row->prov_otro ?? 0)
+                    + (float) ($row->prov_total_tonelada ?? 0)
+                    + (float) ($row->prov_iva ?? 0)
+                    - (float) ($row->prov_retencion ?? 0),
+                    2
+                );
+                $precioCosto = $calcProv > 0 ? $calcProv : round((float) ($row->total_proveedor ?? 0), 2);
+            } else {
+                $precioCosto = round((float) ($row->sueldo_viaje ?? 0), 2);
+            }
             $diferencia = round($precioVenta - $precioCosto, 2);
             $margenPct = $precioVenta > 0 ? round(($diferencia / $precioVenta) * 100, 2) : 0.0;
 

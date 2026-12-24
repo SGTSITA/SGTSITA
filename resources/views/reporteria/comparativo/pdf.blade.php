@@ -148,11 +148,11 @@
                 <div class="summary-value">{{ $resumen['total_contenedores'] ?? 0 }}</div>
             </td>
             <td>
-                <div class="summary-label">Total Precio de Venta</div>
+                <div class="summary-label">Total Precio Venta (Cotización)</div>
                 <div class="summary-value text-venta">${{ number_format((float) ($resumen['total_venta'] ?? 0), 2) }}</div>
             </td>
             <td>
-                <div class="summary-label">Total Precio de Costo</div>
+                <div class="summary-label">Total Precio Costo (Proveedor)</div>
                 <div class="summary-value text-costo">${{ number_format((float) ($resumen['total_costo'] ?? 0), 2) }}</div>
             </td>
             @if ($mostrarDiferencia)
@@ -187,8 +187,8 @@
                         <th style="width: {{ $colWidths[2] }};">Cliente</th>
                         <th style="width: {{ $colWidths[3] }};">Proveedor</th>
                         <th style="width: {{ $colWidths[4] }};">Estado de Cuenta</th>
-                        <th class="text-right" style="width: {{ $colWidths[5] }};">Precio de Venta</th>
-                        <th class="text-right" style="width: {{ $colWidths[6] }};">Precio de Costo</th>
+                        <th class="text-right" style="width: {{ $colWidths[5] }};">Precio Venta (Cotización)</th>
+                        <th class="text-right" style="width: {{ $colWidths[6] }};">Precio Costo (Proveedor)</th>
                         @if ($mostrarDiferencia)
                             <th class="text-right" style="width: {{ $colWidths[7] }};">Diferencia</th>
                             <th class="text-right" style="width: {{ $colWidths[8] }};">% Margen</th>

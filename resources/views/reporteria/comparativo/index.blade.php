@@ -118,13 +118,13 @@
                             </div>
                             <div class="col-6 col-md-3">
                                 <div class="border rounded p-2 px-3" style="background-color: #f0f9ff;">
-                                    <div class="text-xxs text-uppercase text-info font-weight-bolder">Total Precio Venta</div>
+                                    <div class="text-xxs text-uppercase text-info font-weight-bolder">Total Precio Venta (Cotización)</div>
                                     <div class="h6 mb-0 font-weight-bolder text-dark" id="kpiTotalVenta">$0.00</div>
                                 </div>
                             </div>
                             <div class="col-6 col-md-3">
                                 <div class="border rounded p-2 px-3" style="background-color: #fff7ed;">
-                                    <div class="text-xxs text-uppercase text-warning font-weight-bolder">Total Precio Costo</div>
+                                    <div class="text-xxs text-uppercase text-warning font-weight-bolder">Total Precio Costo (Proveedor)</div>
                                     <div class="h6 mb-0 font-weight-bolder text-dark" id="kpiTotalCosto">$0.00</div>
                                 </div>
                             </div>
