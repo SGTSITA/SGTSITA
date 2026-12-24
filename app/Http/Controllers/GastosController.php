@@ -612,6 +612,9 @@ class GastosController extends Controller
         $sufijo = ($data['from'] ?? date('Y-m-d')) . '_' . ($data['to'] ?? date('Y-m-d'));
 
         if ($formato === 'pdf') {
+            @ini_set('memory_limit', '1024M');
+            @set_time_limit(300);
+
             $pdf = Pdf::loadView('gastos.exports.control_dinero_viaje_pdf', [
                 'filas' => $data['filas'],
                 'resumen' => $data['resumen'],
