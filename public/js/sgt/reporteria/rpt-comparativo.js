@@ -208,7 +208,7 @@
                 },
             },
             {
-                headerName: "Precio de Venta",
+                headerName: "Precio Venta (Cotización)",
                 field: "precio_venta",
                 width: 155,
                 filter: "agNumberColumnFilter",
@@ -221,7 +221,7 @@
                         : { color: "#0369a1" },
             },
             {
-                headerName: "Precio de Costo",
+                headerName: "Precio Costo (Proveedor)",
                 field: "precio_costo",
                 width: 155,
                 filter: "agNumberColumnFilter",
