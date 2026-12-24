@@ -670,8 +670,8 @@ class AppMovilAdminController extends Controller
                 }
 
                 // 2. Manejo de Urea
-                if ($costoUreaModificado || $eliminoUrea || ($costoUreaVal > 0 && $pagoUreaDesincronizado)) {
-                    if ($costoUreaVal > 0 || $request->hasFile('comprobante_urea_file')) {
+                if ($costoUreaModificado || $comprobanteUreaModificado || ($costoUreaVal > 0 && $pagoUreaDesincronizado)) {
+                    if ($costoUreaVal > 0 || $comprobanteUreaModificado) {
                         $gastoOperadorUrea = GastosOperadores::updateOrCreate(
                             ['id_asignacion' => $idAsignacion, 'tipo' => 'Urea'],
                             [
