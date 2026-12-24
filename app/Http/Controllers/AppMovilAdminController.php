@@ -489,7 +489,7 @@ class AppMovilAdminController extends Controller
                 $comprobantesDiesel[] = 'uploads/diesel/' . $idAsignacion . '/' . $fileSuffix;
             }
         }
-        $fileName = !empty($comprobantesDiesel) ? json_encode(array_values($comprobantesDiesel)) : null;
+        $fileName = !empty($comprobantesDiesel) ? json_encode(array_values($comprobantesDiesel), JSON_UNESCAPED_SLASHES) : null;
 
         // Anexar / Eliminar Comprobantes Urea (soporta selección múltiple y conserva los existentes)
         $comprobantesUrea = $decodificarEvidencias($bitacora->comprobante_urea);
@@ -515,7 +515,7 @@ class AppMovilAdminController extends Controller
                 $comprobantesUrea[] = 'uploads/diesel/' . $idAsignacion . '/' . $fileSuffix;
             }
         }
-        $ureaFileName = !empty($comprobantesUrea) ? json_encode(array_values($comprobantesUrea)) : null;
+        $ureaFileName = !empty($comprobantesUrea) ? json_encode(array_values($comprobantesUrea), JSON_UNESCAPED_SLASHES) : null;
 
         // Reemplazar / Agregar Fotos de Carga
         $fotosCarga = json_decode($bitacora->fotos_carga, true) ?: [];
