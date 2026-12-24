@@ -46,6 +46,9 @@ class ReporteriaComparativoController extends Controller
 
     public function export(ReporteComparativoRequest $request)
     {
+        @ini_set('memory_limit', '1024M');
+        @set_time_limit(300);
+
         $validated = $request->validated();
         $idEmpresa = (int) Auth::user()->id_empresa;
         $empresaNombre = Auth::user()?->Empresa?->nombre ?? 'SGTSITA';
@@ -69,7 +72,12 @@ class ReporteriaComparativoController extends Controller
             'periodo' => $resultado['periodo'],
             'empresaNombre' => $empresaNombre,
             'mostrarDiferencia' => $mostrarDiferencia,
-        ])->setPaper('letter', 'landscape');
+        ])
+            ->setOptions([
+                'isRemoteEnabled' => false,
+                'enable_font_subsetting' => true,
+            ])
+            ->setPaper('letter', 'landscape');
 
         if ($preview) {
             return response($pdf->output(), 200, [
