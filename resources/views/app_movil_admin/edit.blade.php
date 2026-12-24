@@ -105,15 +105,29 @@
                                         <input class="form-control" type="number" step="0.01" min="0" max="100000" name="costo" id="costo" value="{{ old('costo', $bitacora->costo) }}">
                                     </div>
                                     <div class="form-group">
-                                        <label for="comprobante_diesel_file" class="form-control-label">Comprobante de Diésel (Foto del Ticket)</label>
-                                        <input class="form-control" type="file" name="comprobante_diesel_file" id="comprobante_diesel_file" accept="image/*">
+                                        <label for="comprobante_diesel_file" class="form-control-label">Comprobantes de Diésel (Tickets / Evidencia)</label>
+                                        <input class="form-control" type="file" name="comprobante_diesel_file[]" id="comprobante_diesel_file" multiple accept="image/*,application/pdf">
+                                        <small class="text-muted">Puedes seleccionar varios tickets a la vez o ir anexando más al editar; los existentes se conservan.</small>
                                         @if($bitacora->comprobante)
-                                            @php $dieselImgs = json_decode($bitacora->comprobante, true) ?: [$bitacora->comprobante]; @endphp
-                                            <div class="mt-2">
+                                            @php
+                                                $decodedDiesel = json_decode($bitacora->comprobante, true);
+                                                $dieselImgs = is_array($decodedDiesel) ? array_values(array_filter($decodedDiesel)) : [$bitacora->comprobante];
+                                            @endphp
+                                            <div class="mt-2 row g-2">
                                                 @foreach($dieselImgs as $img)
-                                                    <a href="{{ asset($img) }}" target="_blank">
-                                                        <img src="{{ asset($img) }}" alt="Comprobante Diesel" style="max-height: 80px;" class="img-thumbnail me-1">
-                                                    </a>
+                                                    <div class="col-4 text-center">
+                                                        <a href="{{ asset($img) }}" target="_blank">
+                                                            @if(str_ends_with(strtolower($img), '.pdf'))
+                                                                <div class="border rounded py-3 px-2 bg-light mb-1"><i class="fa fa-file-pdf text-danger fa-2x"></i><div class="text-xs text-truncate mt-1">PDF</div></div>
+                                                            @else
+                                                                <img src="{{ asset($img) }}" alt="Comprobante Diesel" style="max-height: 80px;" class="img-thumbnail d-block mx-auto mb-1">
+                                                            @endif
+                                                        </a>
+                                                        <div class="form-check d-inline-block">
+                                                            <input class="form-check-input" type="checkbox" name="eliminar_comprobante_diesel[]" value="{{ $img }}" id="eliminar_diesel_{{ $loop->index }}">
+                                                            <label class="form-check-label text-xs" for="eliminar_diesel_{{ $loop->index }}">Eliminar</label>
+                                                        </div>
+                                                    </div>
                                                 @endforeach
                                             </div>
                                         @endif
@@ -144,15 +158,29 @@
                                         <input class="form-control" type="number" step="0.01" min="0" max="50000" name="costo_urea" id="costo_urea" value="{{ old('costo_urea', $bitacora->costo_urea) }}">
                                     </div>
                                     <div class="form-group">
-                                        <label for="comprobante_urea_file" class="form-control-label">Comprobante de Urea (Foto del Ticket)</label>
-                                        <input class="form-control" type="file" name="comprobante_urea_file" id="comprobante_urea_file" accept="image/*">
+                                        <label for="comprobante_urea_file" class="form-control-label">Comprobantes de Urea (Tickets / Evidencia)</label>
+                                        <input class="form-control" type="file" name="comprobante_urea_file[]" id="comprobante_urea_file" multiple accept="image/*,application/pdf">
+                                        <small class="text-muted">Puedes seleccionar varios tickets a la vez o ir anexando más al editar; los existentes se conservan.</small>
                                         @if($bitacora->comprobante_urea)
-                                            @php $ureaImgs = json_decode($bitacora->comprobante_urea, true) ?: [$bitacora->comprobante_urea]; @endphp
-                                            <div class="mt-2">
+                                            @php
+                                                $decodedUrea = json_decode($bitacora->comprobante_urea, true);
+                                                $ureaImgs = is_array($decodedUrea) ? array_values(array_filter($decodedUrea)) : [$bitacora->comprobante_urea];
+                                            @endphp
+                                            <div class="mt-2 row g-2">
                                                 @foreach($ureaImgs as $img)
-                                                    <a href="{{ asset($img) }}" target="_blank">
-                                                        <img src="{{ asset($img) }}" alt="Comprobante Urea" style="max-height: 80px;" class="img-thumbnail me-1">
-                                                    </a>
+                                                    <div class="col-4 text-center">
+                                                        <a href="{{ asset($img) }}" target="_blank">
+                                                            @if(str_ends_with(strtolower($img), '.pdf'))
+                                                                <div class="border rounded py-3 px-2 bg-light mb-1"><i class="fa fa-file-pdf text-danger fa-2x"></i><div class="text-xs text-truncate mt-1">PDF</div></div>
+                                                            @else
+                                                                <img src="{{ asset($img) }}" alt="Comprobante Urea" style="max-height: 80px;" class="img-thumbnail d-block mx-auto mb-1">
+                                                            @endif
+                                                        </a>
+                                                        <div class="form-check d-inline-block">
+                                                            <input class="form-check-input" type="checkbox" name="eliminar_comprobante_urea[]" value="{{ $img }}" id="eliminar_urea_{{ $loop->index }}">
+                                                            <label class="form-check-label text-xs" for="eliminar_urea_{{ $loop->index }}">Eliminar</label>
+                                                        </div>
+                                                    </div>
                                                 @endforeach
                                             </div>
                                         @endif

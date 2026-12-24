@@ -449,29 +449,73 @@ class AppMovilAdminController extends Controller
             mkdir($path, 0777, true);
         }
 
-        // Reemplazar / Agregar Comprobante Diésel
-        $fileName = $bitacora->comprobante;
-        if ($request->hasFile('comprobante_diesel_file')) {
-            if ($dieselPagadoExistente && !$request->filled('forzar_pago_diesel')) {
-                return redirect()->back()->withErrors(['costo' => 'El gasto de Diesel ya se encuentra pagado y no se puede modificar la foto a menos que se fuerce la acción.']);
+        // Helper para decodificar evidencias existentes (JSON array o string simple)
+        $decodificarEvidencias = static function ($valor): array {
+            if (empty($valor)) {
+                return [];
             }
-            $file = $request->file('comprobante_diesel_file');
-            $fileSuffix = uniqid() . '_diesel_admin.jpg';
-            $file->move($path, $fileSuffix);
-            $fileName = json_encode(['uploads/diesel/' . $idAsignacion . '/' . $fileSuffix]);
-        }
+            if (is_array($valor)) {
+                return array_values(array_filter($valor));
+            }
+            $decoded = json_decode((string) $valor, true);
+            if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
+                return array_values(array_filter($decoded));
+            }
 
-        // Reemplazar / Agregar Comprobante Urea
-        $ureaFileName = $bitacora->comprobante_urea;
-        if ($request->hasFile('comprobante_urea_file')) {
-            if ($ureaPagadaExistente && !$request->filled('forzar_pago_urea')) {
-                return redirect()->back()->withErrors(['costo_urea' => 'El gasto de Urea ya se encuentra pagado y no se puede modificar la foto a menos que se fuerce la acción.']);
+            return [trim((string) $valor)];
+        };
+
+        // Anexar / Eliminar Comprobantes Diésel (soporta selección múltiple y conserva los existentes)
+        $comprobantesDiesel = $decodificarEvidencias($bitacora->comprobante);
+        $eliminoDiesel = false;
+        if ($request->filled('eliminar_comprobante_diesel')) {
+            if ($dieselPagadoExistente && !$request->filled('forzar_pago_diesel')) {
+                return redirect()->back()->withInput()->withErrors(['costo' => 'El gasto de Diesel ya se encuentra pagado y no se pueden eliminar tickets a menos que se fuerce la acción.']);
             }
-            $file = $request->file('comprobante_urea_file');
-            $fileSuffix = uniqid() . '_urea_admin.jpg';
-            $file->move($path, $fileSuffix);
-            $ureaFileName = json_encode(['uploads/diesel/' . $idAsignacion . '/' . $fileSuffix]);
+            $eliminar = (array) $request->input('eliminar_comprobante_diesel', []);
+            $comprobantesDiesel = array_values(array_filter($comprobantesDiesel, fn ($f) => !in_array($f, $eliminar, true)));
+            $eliminoDiesel = true;
         }
+        if ($request->hasFile('comprobante_diesel_file')) {
+            $filesDiesel = $request->file('comprobante_diesel_file');
+            $filesDiesel = is_array($filesDiesel) ? $filesDiesel : [$filesDiesel];
+            foreach ($filesDiesel as $file) {
+                if (!$file || !$file->isValid()) {
+                    continue;
+                }
+                $ext = strtolower($file->getClientOriginalExtension() ?: 'jpg');
+                $fileSuffix = uniqid() . '_diesel_admin.' . $ext;
+                $file->move($path, $fileSuffix);
+                $comprobantesDiesel[] = 'uploads/diesel/' . $idAsignacion . '/' . $fileSuffix;
+            }
+        }
+        $fileName = !empty($comprobantesDiesel) ? json_encode(array_values($comprobantesDiesel)) : null;
+
+        // Anexar / Eliminar Comprobantes Urea (soporta selección múltiple y conserva los existentes)
+        $comprobantesUrea = $decodificarEvidencias($bitacora->comprobante_urea);
+        $eliminoUrea = false;
+        if ($request->filled('eliminar_comprobante_urea')) {
+            if ($ureaPagadaExistente && !$request->filled('forzar_pago_urea')) {
+                return redirect()->back()->withInput()->withErrors(['costo_urea' => 'El gasto de Urea ya se encuentra pagado y no se pueden eliminar tickets a menos que se fuerce la acción.']);
+            }
+            $eliminar = (array) $request->input('eliminar_comprobante_urea', []);
+            $comprobantesUrea = array_values(array_filter($comprobantesUrea, fn ($f) => !in_array($f, $eliminar, true)));
+            $eliminoUrea = true;
+        }
+        if ($request->hasFile('comprobante_urea_file')) {
+            $filesUrea = $request->file('comprobante_urea_file');
+            $filesUrea = is_array($filesUrea) ? $filesUrea : [$filesUrea];
+            foreach ($filesUrea as $file) {
+                if (!$file || !$file->isValid()) {
+                    continue;
+                }
+                $ext = strtolower($file->getClientOriginalExtension() ?: 'jpg');
+                $fileSuffix = uniqid() . '_urea_admin.' . $ext;
+                $file->move($path, $fileSuffix);
+                $comprobantesUrea[] = 'uploads/diesel/' . $idAsignacion . '/' . $fileSuffix;
+            }
+        }
+        $ureaFileName = !empty($comprobantesUrea) ? json_encode(array_values($comprobantesUrea)) : null;
 
         // Reemplazar / Agregar Fotos de Carga
         $fotosCarga = json_decode($bitacora->fotos_carga, true) ?: [];
@@ -536,7 +580,7 @@ class AppMovilAdminController extends Controller
         // Si cambia costo o foto de diésel, o si el gasto pagado está desincronizado
         $costoDieselVal = $request->filled('costo') ? floatval($request->costo) : floatval($bitacora->costo);
         $costoDieselModificado = ($request->filled('costo') && floatval($request->costo) != floatval($bitacora->costo));
-        $comprobanteDieselModificado = $request->hasFile('comprobante_diesel_file');
+        $comprobanteDieselModificado = $request->hasFile('comprobante_diesel_file') || $eliminoDiesel;
 
         $idCotizacionActual = $asignacion?->id_contenedor
             ? DocumCotizacion::where('id', $asignacion->id_contenedor)->value('id_cotizacion')
@@ -558,7 +602,7 @@ class AppMovilAdminController extends Controller
         $pagoDieselDesincronizado = $gastoDieselExistente
             && $gastoDieselExistente->pagos()->where('estatus', 'aplicado')->where('monto', '!=', $costoDieselVal)->exists();
 
-        if ($costoDieselModificado || $comprobanteDieselModificado || ($costoDieselVal > 0 && $pagoDieselDesincronizado)) {
+        if ($costoDieselModificado || $eliminoDiesel || ($costoDieselVal > 0 && $pagoDieselDesincronizado)) {
             if ($dieselPagadoExistente && !$request->filled('forzar_pago_diesel') && !$pagoDieselDesincronizado) {
                 return redirect()->back()
                     ->withInput()
@@ -569,7 +613,7 @@ class AppMovilAdminController extends Controller
         // Si cambia costo o foto de urea, o si el gasto pagado está desincronizado
         $costoUreaVal = $request->filled('costo_urea') ? floatval($request->costo_urea) : floatval($bitacora->costo_urea);
         $costoUreaModificado = ($request->filled('costo_urea') && floatval($request->costo_urea) != floatval($bitacora->costo_urea));
-        $comprobanteUreaModificado = $request->hasFile('comprobante_urea_file');
+        $comprobanteUreaModificado = $request->hasFile('comprobante_urea_file') || $eliminoUrea;
 
         $gastoUreaExistente = Gasto::withTrashed()->where(function($q) use ($idAsignacion) {
             $q->where(function($q2) use ($idAsignacion) {
@@ -585,7 +629,7 @@ class AppMovilAdminController extends Controller
         $pagoUreaDesincronizado = $gastoUreaExistente
             && $gastoUreaExistente->pagos()->where('estatus', 'aplicado')->where('monto', '!=', $costoUreaVal)->exists();
 
-        if ($costoUreaModificado || $comprobanteUreaModificado || ($costoUreaVal > 0 && $pagoUreaDesincronizado)) {
+        if ($costoUreaModificado || $eliminoUrea || ($costoUreaVal > 0 && $pagoUreaDesincronizado)) {
             if ($ureaPagadaExistente && !$request->filled('forzar_pago_urea') && !$pagoUreaDesincronizado) {
                 return redirect()->back()
                     ->withInput()
@@ -626,7 +670,7 @@ class AppMovilAdminController extends Controller
                 }
 
                 // 2. Manejo de Urea
-                if ($costoUreaModificado || $comprobanteUreaModificado || ($costoUreaVal > 0 && $pagoUreaDesincronizado)) {
+                if ($costoUreaModificado || $eliminoUrea || ($costoUreaVal > 0 && $pagoUreaDesincronizado)) {
                     if ($costoUreaVal > 0 || $request->hasFile('comprobante_urea_file')) {
                         $gastoOperadorUrea = GastosOperadores::updateOrCreate(
                             ['id_asignacion' => $idAsignacion, 'tipo' => 'Urea'],
