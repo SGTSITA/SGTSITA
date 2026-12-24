@@ -64,6 +64,15 @@ class ReporteriaController extends Controller
         $this->equipoService = $equipoService;
     }
 
+    /**
+     * Amplía memoria y tiempo de ejecución para vistas previas y exportaciones PDF masivas (500+ registros).
+     */
+    private function prepararRecursosPdf(): void
+    {
+        @ini_set('memory_limit', '1024M');
+        @set_time_limit(300);
+    }
+
     public function index()
     {
 
@@ -275,6 +284,7 @@ class ReporteriaController extends Controller
 
 
         if ($modo === 'preview' || !$adjuntar) {
+            $this->prepararRecursosPdf();
 
             if ($tipoReporte === 'personalizado') {
                 if ($request->fileType == "xlsx") {
@@ -342,6 +352,7 @@ class ReporteriaController extends Controller
             return optional($cot->estadoCuenta)->numero ?? 'SIN_ESTADO';
         });
 
+        $this->prepararRecursosPdf();
         $zip = new \ZipArchive();
         $zipName = 'cxc_' . time() . '.zip';
         $zipPath = storage_path('app/public/' . $zipName);
@@ -1083,6 +1094,7 @@ class ReporteriaController extends Controller
         $user = User::where('id', '=', auth()->user()->id)->first();
 
         // Generar el archivo Excel o PDF según el tipo de archivo solicitado
+        $this->prepararRecursosPdf();
         if ($request->fileType == "xlsx") {
             // Generar el archivo Excel y almacenarlo
             Excel::store(new CxpExport($cotizaciones, $fechaCarbon, $bancos_oficiales, $bancos_no_oficiales, $cotizacion, $user, true), 'cotizaciones_cxp.xlsx', 'public');
@@ -1418,6 +1430,7 @@ class ReporteriaController extends Controller
         }
 
         if ($fileType === "pdf") {
+            $this->prepararRecursosPdf();
             $pdf = PDF::loadView('reporteria.asignaciones.pdf', [
                 'cotizaciones' => $cotizaciones,
                 'fechaCarbon' => $fechaCarbon,
@@ -1427,8 +1440,6 @@ class ReporteriaController extends Controller
                 'user' => $user,
                 'separarUnidades' => $separarUnidades,
             ])->setPaper('a4', 'landscape');
-            set_time_limit(120); // 2 minutos
-            ini_set('memory_limit', '512M');
 
             return $pdf->download('viajes_' . $fecha . '.pdf');
         }
@@ -1592,6 +1603,7 @@ class ReporteriaController extends Controller
                 'Resultados_' . now()->format('d-m-Y') . '.xlsx'
             );
         } else {
+            $this->prepararRecursosPdf();
             $pdf = PDF::loadView('reporteria.utilidad.pdf', compact(
                 'cotizaciones',
                 'utilidad',
@@ -2142,6 +2154,7 @@ class ReporteriaController extends Controller
         }
 
         if ($request->fileType === 'pdf') {
+            $this->prepararRecursosPdf();
             $pdf = PDF::loadView('reporteria.documentos.pdf', compact('cotizaciones', 'fechaCarbon', 'cotizacion', 'user', 'separarUnidades'))
                 ->setPaper('a4', 'landscape');
             return $pdf->download('documentos.pdf');
@@ -2400,6 +2413,7 @@ class ReporteriaController extends Controller
             }
 
             if ($fileType === 'pdf') {
+                $this->prepararRecursosPdf();
                 $data = $export->getGastosData();
 
                 return PDF::loadView('reporteria.gxp.pdf', [
@@ -2512,6 +2526,7 @@ class ReporteriaController extends Controller
             $pagoNeto = $request->input('totales.pagoNeto', 0);
 
             if ($tipo === 'pdf') {
+                $this->prepararRecursosPdf();
                 $pdf = PDF::loadView('reporteria.vxc.pdf', [
                     'cotizaciones' => $cotizaciones,
                     'totalGenerado' => $totalGenerado,
@@ -2876,6 +2891,7 @@ public function indexRendimiento()
         $nombreArchivo = 'reporte_consumo_unidad_' . now()->format('Ymd_His');
 
         if ($tipo === 'pdf') {
+            $this->prepararRecursosPdf();
             $pdf = Pdf::loadView('reporteria.rendimiento.pdf', [
                 'reporte' => $reporte,
                 'filtros' => $filtros,
@@ -3259,7 +3275,8 @@ public function indexRendimiento()
             $cleanEmp = preg_replace('/[^A-Za-z0-9_\-]/', '_', $request->nombre_empresa);
             $zipName = "Estado_de_Cuenta_" . $cleanNum . "_" . $cleanEmp . ".zip";
             $zipPath = public_path($zipName);
-            $zip = new \ZipArchive();
+            $this->prepararRecursosPdf();
+        $zip = new \ZipArchive();
 
             if ($zip->open($zipPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) === true) {
                 foreach ($data as $item) {
