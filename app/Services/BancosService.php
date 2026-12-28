@@ -319,32 +319,44 @@ class BancosService
     }
     public function validarsaldoparacargo($empresaId, $cuentaId, $fechaAplicacion, $dineroRegistrar)
     {
-        $cuenta =  Bancos::where('id', $cuentaId)
-        ->where('id_empresa', $empresaId)
-        ->where('estado', 1)
-        ->first();
+        $cuenta = Bancos::where('id', $cuentaId)
+            ->where('id_empresa', $empresaId)
+            ->where('estado', 1)
+            ->first();
+
+        if (!$cuenta) {
+            return [
+                'message' => 'La cuenta bancaria seleccionada no existe o no pertenece a la empresa.',
+                'saldodisponible' => false,
+                'permite_negativo' => false,
+                'faltante' => $dineroRegistrar,
+            ];
+        }
 
         $movimientos = $this->getsaldoActualFecha($cuenta, $fechaAplicacion, $fechaAplicacion);
+        $permiteNegativo = (bool) ($cuenta->permite_saldo_negativo ?? false);
 
-        //
-
-        if ($movimientos["saldoActual"] < $dineroRegistrar) {
+        if (!$permiteNegativo && $movimientos["saldoActual"] < $dineroRegistrar) {
             $faltante = $dineroRegistrar - $movimientos["saldoActual"];
 
             return [
                 'message' => 'Saldo insuficiente para completar el cargo por : '.number_format($dineroRegistrar, 2),
                 'saldodisponible' => false,
+                'permite_negativo' => false,
                 'faltante' => $faltante,
             ];
         }
-        //  dd($movimientos);
+
         return [
-               'message' => 'Movimiento puede registrarse',
-               'saldodisponible' => true,
-               'faltante' => 0,
-               'saldoActual' => $movimientos["saldoActual"],
-               'movimientos' => $movimientos["movimientos"]
-           ];
+            'message' => $permiteNegativo && $movimientos["saldoActual"] < $dineroRegistrar
+                ? 'Movimiento permitido (cuenta con saldo negativo habilitado)'
+                : 'Movimiento puede registrarse',
+            'saldodisponible' => true,
+            'permite_negativo' => $permiteNegativo,
+            'faltante' => 0,
+            'saldoActual' => $movimientos["saldoActual"],
+            'movimientos' => $movimientos["movimientos"],
+        ];
 
 
     }

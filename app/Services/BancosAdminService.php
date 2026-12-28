@@ -31,9 +31,12 @@ class BancosAdminService
             ->values()
             ->all();
 
+        $tieneColNegativo = \Illuminate\Support\Facades\Schema::hasColumn('bancos', 'permite_saldo_negativo');
+
         $cuentas = DB::table('bancos as b')
             ->leftJoin('cat_bancos as cb', 'cb.id', '=', 'b.cat_banco_id')
             ->leftJoin('empresas as e', 'e.id', '=', 'b.id_empresa')
+            ->whereNull('b.deleted_at')
             ->select(
                 'b.id',
                 'b.id_empresa',
@@ -41,6 +44,7 @@ class BancosAdminService
                 'b.cuenta_bancaria',
                 'b.moneda',
                 'b.estado',
+                $tieneColNegativo ? 'b.permite_saldo_negativo' : DB::raw('0 as permite_saldo_negativo'),
                 'cb.nombre as banco_nombre',
                 'e.nombre as empresa_nombre'
             )
@@ -52,11 +56,12 @@ class BancosAdminService
                 $cta = $c->cuenta_bancaria ? " ({$c->cuenta_bancaria})" : '';
                 $moneda = $c->moneda ? " · {$c->moneda}" : '';
                 return [
-                    'id'          => (int) $c->id,
-                    'id_empresa'  => (int) $c->id_empresa,
-                    'empresa'     => $c->empresa_nombre ?: "Empresa #{$c->id_empresa}",
-                    'label'       => trim("{$banco} - {$c->nombre_beneficiario}{$cta}{$moneda}"),
-                    'estado'      => (int) ($c->estado ?? 1),
+                    'id'                     => (int) $c->id,
+                    'id_empresa'             => (int) $c->id_empresa,
+                    'empresa'                => $c->empresa_nombre ?: "Empresa #{$c->id_empresa}",
+                    'label'                  => trim("{$banco} - {$c->nombre_beneficiario}{$cta}{$moneda}"),
+                    'estado'                 => (int) ($c->estado ?? 1),
+                    'permite_saldo_negativo' => (bool) ($c->permite_saldo_negativo ?? false),
                 ];
             })
             ->values()
@@ -461,5 +466,48 @@ class BancosAdminService
             ->get()
             ->unique('id')
             ->values();
+    }
+
+    /**
+     * SDD-042: Activa o desactiva el permiso de saldo negativo en una cuenta bancaria
+     * de cualquier empresa (exclusivo es_admin === 1) preservando su id_empresa original
+     * y registrando auditoría en activity_log.
+     */
+    public function actualizarPermiteSaldoNegativo(int $cuentaId, bool $permite, int $adminUserId): array
+    {
+        return DB::transaction(function () use ($cuentaId, $permite, $adminUserId) {
+            $banco = Bancos::where('id', $cuentaId)->lockForUpdate()->firstOrFail();
+            $valorAnterior = (bool) ($banco->permite_saldo_negativo ?? false);
+
+            // updateQuietly evita que Bancos::boot() sobrescriba id_empresa con la empresa activa del admin
+            $banco->updateQuietly(['permite_saldo_negativo' => $permite]);
+
+            try {
+                ActivityLog::create([
+                    'user_id' => $adminUserId,
+                    'empresa_id' => $banco->id_empresa,
+                    'action' => 'updated',
+                    'model' => Bancos::class,
+                    'model_id' => $banco->id,
+                    'referencia' => trim(($banco->nombre_banco ?: 'Banco') . ' ' . ($banco->cuenta_bancaria ?: '#' . $banco->id)),
+                    'old_values' => ['permite_saldo_negativo' => $valorAnterior],
+                    'new_values' => ['permite_saldo_negativo' => $permite],
+                    'ip_address' => request()?->ip(),
+                    'user_agent' => request()?->userAgent(),
+                ]);
+            } catch (\Throwable $e) {
+                // No bloquear operación por esquema opcional de auditoría
+            }
+
+            return [
+                'ok' => true,
+                'id' => (int) $banco->id,
+                'id_empresa' => (int) $banco->id_empresa,
+                'permite_saldo_negativo' => $permite,
+                'message' => $permite
+                    ? 'Saldo negativo habilitado para la cuenta bancaria.'
+                    : 'Saldo negativo deshabilitado para la cuenta bancaria.',
+            ];
+        });
     }
 }

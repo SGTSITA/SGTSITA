@@ -508,17 +508,20 @@ class PlaneacionService
                 usort($gastosBanco, fn ($a, $b) => strtotime($a['fecha']) <=> strtotime($b['fecha']));
                 $fechaInicial = $gastosBanco[0]['fecha'];
                 $movimientos = $this->bancosService->validarsaldoparacargo($idEmpresa, $idcuenta, $fechaInicial, 0);
-                $saldoSimulado = $movimientos["saldoActual"];
+                $permiteNegativoCuenta = (bool) ($movimientos['permite_negativo'] ?? false);
+                $saldoSimulado = $movimientos["saldoActual"] ?? 0;
 
-                foreach ($gastosBanco as $gasto) {
-                    $saldoSimulado -= $gasto['monto'];
-                    if ($saldoSimulado < 0) {
-                        return [
-                            "Titulo" => "Saldo para gastos",
-                            "Mensaje" => "Saldo insuficiente para fecha " . $gasto['fecha'] . ". Faltan $" . number_format(abs($saldoSimulado), 2),
-                            "TMensaje" => "error",
-                            'success' => false,
-                        ];
+                if (!$permiteNegativoCuenta) {
+                    foreach ($gastosBanco as $gasto) {
+                        $saldoSimulado -= $gasto['monto'];
+                        if ($saldoSimulado < 0) {
+                            return [
+                                "Titulo" => "Saldo para gastos",
+                                "Mensaje" => "Saldo insuficiente para fecha " . $gasto['fecha'] . ". Faltan $" . number_format(abs($saldoSimulado), 2),
+                                "TMensaje" => "error",
+                                'success' => false,
+                            ];
+                        }
                     }
                 }
             }

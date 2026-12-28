@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\EliminarMovimientoBancarioRequest;
+use App\Http\Requests\ToggleSaldoNegativoCuentaRequest;
 use App\Services\BancosAdminService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -66,6 +67,19 @@ class BancoAdminMovimientosController extends Controller
             user: $request->user(),
             ip: $request->ip(),
             userAgent: $request->userAgent()
+        );
+
+        return response()->json($resultado);
+    }
+
+    public function toggleSaldoNegativo(ToggleSaldoNegativoCuentaRequest $request, int $id): JsonResponse
+    {
+        $validated = $request->validated();
+
+        $resultado = $this->bancosAdminService->actualizarPermiteSaldoNegativo(
+            cuentaId: $id,
+            permite: (bool) $validated['permite_saldo_negativo'],
+            adminUserId: (int) auth()->id()
         );
 
         return response()->json($resultado);
