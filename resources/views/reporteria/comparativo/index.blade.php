@@ -22,7 +22,7 @@
 
                             <div class="d-flex align-items-center gap-2 flex-wrap">
                                 <div class="form-check form-switch d-inline-flex align-items-center me-2 mb-0">
-                                    <input class="form-check-input" type="checkbox" id="switchMostrarDiferencia" value="1">
+                                    <input class="form-check-input" type="checkbox" id="switchMostrarDiferencia" value="1" checked>
                                     <label class="form-check-label ms-2 mb-0 fw-bold text-dark text-xs" for="switchMostrarDiferencia">
                                         Mostrar Diferencia
                                     </label>
@@ -128,7 +128,7 @@
                                     <div class="h6 mb-0 font-weight-bolder text-dark" id="kpiTotalCosto">$0.00</div>
                                 </div>
                             </div>
-                            <div class="col-6 col-md-3 d-none" id="kpiCardDiferencia">
+                            <div class="col-6 col-md-3" id="kpiCardDiferencia">
                                 <div class="border rounded p-2 px-3" style="background-color: #f0fdf4;">
                                     <div class="text-xxs text-uppercase text-success font-weight-bolder">Diferencia (Venta − Costo)</div>
                                     <div class="d-flex align-items-baseline gap-2">

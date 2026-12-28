@@ -20,7 +20,19 @@ class ReporteriaComparativoService
     {
         $clientes = $this->reporteriaService->getClientesUtilidad($idEmpresa);
 
-        $proveedores = Proveedor::where('id_empresa', $idEmpresa)
+        $proveedores = Proveedor::where(function ($q) use ($idEmpresa) {
+            $q->where('id_empresa', $idEmpresa)
+              ->orWhereIn('id', function ($sub) use ($idEmpresa) {
+                  $sub->select('a.id_proveedor')
+                      ->from('asignaciones as a')
+                      ->join('docum_cotizacion as dc', 'dc.id', '=', 'a.id_contenedor')
+                      ->join('cotizaciones as c', 'c.id', '=', 'dc.id_cotizacion')
+                      ->where('c.id_empresa', $idEmpresa)
+                      ->whereNull('a.deleted_at')
+                      ->whereNotNull('a.id_proveedor')
+                      ->where('a.id_proveedor', '>', 0);
+              });
+        })
             ->orderBy('nombre')
             ->get(['id', 'nombre']);
 
@@ -49,7 +61,10 @@ class ReporteriaComparativoService
         $query = DB::table('cotizaciones as c')
             ->leftJoin('clients as cl', 'c.id_cliente', '=', 'cl.id')
             ->leftJoin('docum_cotizacion as dc', 'c.id', '=', 'dc.id_cotizacion')
-            ->leftJoin('asignaciones as a', 'dc.id', '=', 'a.id_contenedor')
+            ->leftJoin('asignaciones as a', function ($join) {
+                $join->on('dc.id', '=', 'a.id_contenedor')
+                     ->whereNull('a.deleted_at');
+            })
             ->leftJoin('proveedores as pr', 'a.id_proveedor', '=', 'pr.id')
             ->leftJoin('operadores as op', 'a.id_operador', '=', 'op.id')
             ->leftJoin('estado_cuenta_cotizaciones as ecc', 'c.id', '=', 'ecc.cotizacion_id')
@@ -67,7 +82,15 @@ class ReporteriaComparativoService
         }
 
         if (!empty($filtros['id_proveedor'])) {
-            $query->where('a.id_proveedor', (int) $filtros['id_proveedor']);
+            $idProvFiltro = (int) $filtros['id_proveedor'];
+            $query->where(function ($q) use ($idProvFiltro) {
+                $q->where('a.id_proveedor', $idProvFiltro)
+                  ->orWhere(function ($sub) use ($idProvFiltro) {
+                      $sub->where(function ($p) {
+                          $p->whereNull('a.id_proveedor')->orWhere('a.id_proveedor', 0);
+                      })->where('c.id_proveedor', $idProvFiltro);
+                  });
+            });
         }
 
         if (!empty($filtros['id_estado_cuenta'])) {
@@ -82,12 +105,28 @@ class ReporteriaComparativoService
         if ($tipoOperacion === 'subcontratado') {
             $query->where(function ($q) {
                 $q->where('a.tipo_contrato', 'Subcontratado')
-                    ->orWhereNotNull('a.id_proveedor');
+                    ->orWhere(function ($sub) {
+                        $sub->whereNotNull('a.id_proveedor')
+                            ->where('a.id_proveedor', '>', 0)
+                            ->where(function ($tc) {
+                                $tc->whereNull('a.tipo_contrato')
+                                   ->orWhere('a.tipo_contrato', '!=', 'Propio');
+                            });
+                    });
             });
         } elseif ($tipoOperacion === 'propio') {
             $query->where(function ($q) {
                 $q->where('a.tipo_contrato', 'Propio')
-                    ->orWhereNull('a.id_proveedor');
+                    ->orWhere(function ($sub) {
+                        $sub->whereNotNull('a.id')
+                            ->where(function ($p) {
+                                $p->whereNull('a.id_proveedor')->orWhere('a.id_proveedor', 0);
+                            })
+                            ->where(function ($tc) {
+                                $tc->whereNull('a.tipo_contrato')
+                                   ->orWhere('a.tipo_contrato', '!=', 'Subcontratado');
+                            });
+                    });
             });
         }
 
@@ -210,7 +249,8 @@ class ReporteriaComparativoService
                 $contenedor .= ' / ' . trim((string) $secundariosMap[$row->referencia_full]);
             }
 
-            $esSubcontratado = ($row->tipo_contrato === 'Subcontratado') || !empty($row->id_proveedor);
+            $esSubcontratado = ($row->tipo_contrato === 'Subcontratado')
+                || ((int) ($row->id_proveedor ?? 0) > 0 && $row->tipo_contrato !== 'Propio');
 
             if (!empty($row->proveedor_nombre)) {
                 $proveedorTexto = trim((string) $row->proveedor_nombre);
@@ -228,26 +268,26 @@ class ReporteriaComparativoService
             $cid = (int) $row->id_cotizacion;
             $baseVenta = isset($totalesViajesCostos[$cid]) && round($totalesViajesCostos[$cid], 2) > 0
                 ? round((float) $totalesViajesCostos[$cid], 2)
-                : round((float) ($row->total ?? 0), 2);
+                : $this->limpiarMonto($row->total ?? 0);
             $gastosCotizacion = round((float) ($gastosCotizacionMap[$cid] ?? 0), 2);
             $precioVenta = round($baseVenta + $gastosCotizacion, 2);
 
-            // Precio de Costo: en subcontratado calcula en tiempo real desde asignaciones (fallback a total_proveedor)
+            // Precio de Costo: en subcontratado calcula en tiempo real desde asignaciones (limpiando comas/$)
             if ($esSubcontratado) {
                 $calcProv = round(
-                    (float) ($row->prov_precio ?? 0)
-                    + (float) ($row->prov_burreo ?? 0)
-                    + (float) ($row->prov_maniobra ?? 0)
-                    + (float) ($row->prov_estadia ?? 0)
-                    + (float) ($row->prov_otro ?? 0)
-                    + (float) ($row->prov_total_tonelada ?? 0)
-                    + (float) ($row->prov_iva ?? 0)
-                    - (float) ($row->prov_retencion ?? 0),
+                    $this->limpiarMonto($row->prov_precio ?? 0)
+                    + $this->limpiarMonto($row->prov_burreo ?? 0)
+                    + $this->limpiarMonto($row->prov_maniobra ?? 0)
+                    + $this->limpiarMonto($row->prov_estadia ?? 0)
+                    + $this->limpiarMonto($row->prov_otro ?? 0)
+                    + $this->limpiarMonto($row->prov_total_tonelada ?? 0)
+                    + $this->limpiarMonto($row->prov_iva ?? 0)
+                    - $this->limpiarMonto($row->prov_retencion ?? 0),
                     2
                 );
-                $precioCosto = $calcProv > 0 ? $calcProv : round((float) ($row->total_proveedor ?? 0), 2);
+                $precioCosto = $calcProv > 0 ? $calcProv : $this->limpiarMonto($row->total_proveedor ?? 0);
             } else {
-                $precioCosto = round((float) ($row->sueldo_viaje ?? 0), 2);
+                $precioCosto = $this->limpiarMonto($row->sueldo_viaje ?? 0);
             }
             $diferencia = round($precioVenta - $precioCosto, 2);
             $margenPct = $precioVenta > 0 ? round(($diferencia / $precioVenta) * 100, 2) : 0.0;
@@ -293,5 +333,15 @@ class ReporteriaComparativoService
                 'endDate' => $fechaFin,
             ],
         ];
+    }
+
+    private function limpiarMonto($valor): float
+    {
+        if ($valor === null || $valor === '') {
+            return 0.0;
+        }
+        $limpio = preg_replace('/[^\d.\-]/', '', str_replace(',', '', (string) $valor));
+
+        return is_numeric($limpio) ? round((float) $limpio, 2) : 0.0;
     }
 }
