@@ -15,7 +15,7 @@
                 </small>
             </div>
             <div class="d-flex gap-2">
-                <a href="{{ route('index.bancosv2') }}" class="btn btn-sm btn-outline-secondary mb-0">
+                <a href="{{ route('index.bancos2') }}" class="btn btn-sm btn-outline-secondary mb-0">
                     <i class="fa fa-arrow-left me-1"></i> Volver a Bancos
                 </a>
             </div>
