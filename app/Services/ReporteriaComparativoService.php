@@ -28,7 +28,6 @@ class ReporteriaComparativoService
                       ->join('docum_cotizacion as dc', 'dc.id', '=', 'a.id_contenedor')
                       ->join('cotizaciones as c', 'c.id', '=', 'dc.id_cotizacion')
                       ->where('c.id_empresa', $idEmpresa)
-                      ->whereNull('a.deleted_at')
                       ->whereNotNull('a.id_proveedor')
                       ->where('a.id_proveedor', '>', 0);
               });
@@ -61,10 +60,7 @@ class ReporteriaComparativoService
         $query = DB::table('cotizaciones as c')
             ->leftJoin('clients as cl', 'c.id_cliente', '=', 'cl.id')
             ->leftJoin('docum_cotizacion as dc', 'c.id', '=', 'dc.id_cotizacion')
-            ->leftJoin('asignaciones as a', function ($join) {
-                $join->on('dc.id', '=', 'a.id_contenedor')
-                     ->whereNull('a.deleted_at');
-            })
+            ->leftJoin('asignaciones as a', 'dc.id', '=', 'a.id_contenedor')
             ->leftJoin('proveedores as pr', 'a.id_proveedor', '=', 'pr.id')
             ->leftJoin('operadores as op', 'a.id_operador', '=', 'op.id')
             ->leftJoin('estado_cuenta_cotizaciones as ecc', 'c.id', '=', 'ecc.cotizacion_id')
