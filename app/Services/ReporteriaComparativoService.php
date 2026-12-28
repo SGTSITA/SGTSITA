@@ -55,12 +55,12 @@ class ReporteriaComparativoService
         $fechaInicio = Carbon::parse($filtros['startDate'])->format('Y-m-d');
         $fechaFin = Carbon::parse($filtros['endDate'])->format('Y-m-d');
 
-        $fechaExpr = 'COALESCE(a.fecha_inicio, c.fecha_entrega, c.created_at)';
+        $fechaExpr = 'a.fecha_inicio';
 
         $query = DB::table('cotizaciones as c')
+            ->join('docum_cotizacion as dc', 'c.id', '=', 'dc.id_cotizacion')
+            ->join('asignaciones as a', 'dc.id', '=', 'a.id_contenedor')
             ->leftJoin('clients as cl', 'c.id_cliente', '=', 'cl.id')
-            ->leftJoin('docum_cotizacion as dc', 'c.id', '=', 'dc.id_cotizacion')
-            ->leftJoin('asignaciones as a', 'dc.id', '=', 'a.id_contenedor')
             ->leftJoin('proveedores as pr', 'a.id_proveedor', '=', 'pr.id')
             ->leftJoin('operadores as op', 'a.id_operador', '=', 'op.id')
             ->leftJoin('estado_cuenta_cotizaciones as ecc', 'c.id', '=', 'ecc.cotizacion_id')
@@ -68,9 +68,14 @@ class ReporteriaComparativoService
             ->where('c.id_empresa', $idEmpresa)
             ->where('c.estatus', '!=', 'Cancelada')
             ->where(function ($q) {
+                $q->whereNull('c.tipo_viaje_seleccion')
+                    ->orWhere('c.tipo_viaje_seleccion', '!=', 'local');
+            })
+            ->where(function ($q) {
                 $q->where('c.jerarquia', '!=', 'Secundario')
                     ->orWhereNull('c.jerarquia');
             })
+            ->whereNotNull('a.fecha_inicio')
             ->whereRaw("DATE({$fechaExpr}) BETWEEN ? AND ?", [$fechaInicio, $fechaFin]);
 
         if (!empty($filtros['id_cliente'])) {
