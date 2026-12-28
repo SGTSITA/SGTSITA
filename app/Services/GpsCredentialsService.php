@@ -9,14 +9,27 @@ use Illuminate\Support\Facades\Crypt;
 class GpsCredentialsService
 {
     public static function getByProveedor(
-        string $proveedorRFC,
-        int $gpsCompanyId,
-        string $tipo_viaje_contrato,
-        string  $tipo_camion_rev,
-        int $tipoConfig,
-        string $Equipo,
-        int $id_equipoUnic
+        ?string $proveedorRFC,
+        ?int $gpsCompanyId,
+        ?string $tipo_viaje_contrato,
+        ?string $tipo_camion_rev,
+        ?int $tipoConfig,
+        ?string $Equipo,
+        ?int $id_equipoUnic
     ): array {
+        if (empty($gpsCompanyId)) {
+            return [
+                'success' => false,
+                'message' => 'El equipo no tiene proveedor GPS (gps_company_id) asignado.',
+            ];
+        }
+
+        $proveedorRFC = (string) ($proveedorRFC ?? '');
+        $tipo_viaje_contrato = (string) ($tipo_viaje_contrato ?? '');
+        $tipo_camion_rev = (string) ($tipo_camion_rev ?? '');
+        $tipoConfig = (int) ($tipoConfig ?? 0);
+        $Equipo = (string) ($Equipo ?? '');
+        $id_equipoUnic = (int) ($id_equipoUnic ?? 0);
         $cuentaA = 0;
         $config = [];
         $desencript = true;

@@ -95,6 +95,16 @@ public function obtenerUbicacionByDispositivos(array $dispositivos)
             continue;
         }
 
+        if (empty($dispositivo['gps_company_id']) || empty($dispositivo['tipoGps'])) {
+            Log::warning('RASTREO OMITIDO: equipo con IMEI pero sin proveedor GPS configurado', [
+                'contenedor' => $dispositivo['contenedor'] ?? null,
+                'equipo' => $dispositivo['equipo'] ?? null,
+                'id_equipo' => $dispositivo['id_equipoUnic'] ?? null,
+                'imei' => $dispositivo['imei'] ?? null,
+            ]);
+            continue;
+        }
+
         $esDatoEmp = (Auth::user() && (int) $dispositivo['empresaIdRastro'] === (int) Auth::user()->id_empresa)
             ? 'SI'
             : 'NO';
@@ -103,17 +113,22 @@ public function obtenerUbicacionByDispositivos(array $dispositivos)
                 'dispositivo' => $dispositivo,
             ]);
         $result = GpsCredentialsService::getByProveedor(
-            $dispositivo['Rfc'],
-            $dispositivo['gps_company_id'],
-            $dispositivo['tipo_viaje_contrato'],
-            $dispositivo['tipo_camion_rev'] ?? '',
-            $dispositivo['tipoConfig'],
-            $dispositivo['equipo'],
-            $dispositivo['id_equipoUnic']
+            (string) ($dispositivo['Rfc'] ?? ''),
+            (int) $dispositivo['gps_company_id'],
+            (string) ($dispositivo['tipo_viaje_contrato'] ?? ''),
+            (string) ($dispositivo['tipo_camion_rev'] ?? ''),
+            (int) ($dispositivo['tipoConfig'] ?? 0),
+            (string) ($dispositivo['equipo'] ?? ''),
+            (int) ($dispositivo['id_equipoUnic'] ?? 0)
         );
 
         if (!$result['success']) {
-            return $result;
+            Log::warning('RASTREO CREDENCIALES NO RESUELTAS PARA EQUIPO', [
+                'contenedor' => $dispositivo['contenedor'] ?? null,
+                'equipo' => $dispositivo['equipo'] ?? null,
+                'mensaje' => $result['message'] ?? 'Sin credenciales',
+            ]);
+            continue;
         }
 
         $credenciales = $result['credentials'];

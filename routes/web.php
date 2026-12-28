@@ -537,6 +537,7 @@ Route::middleware(['auth', 'idle.timeout'])->group(function () {
                 Route::get('/data', [App\Http\Controllers\BancoAdminMovimientosController::class, 'data'])->name('bancos.admin.movimientos.data');
                 Route::get('/{id}/impacto', [App\Http\Controllers\BancoAdminMovimientosController::class, 'impacto'])->whereNumber('id')->name('bancos.admin.movimientos.impacto');
                 Route::delete('/{id}', [App\Http\Controllers\BancoAdminMovimientosController::class, 'destroy'])->whereNumber('id')->name('bancos.admin.movimientos.destroy');
+                Route::patch('/cuentas/{id}/saldo-negativo', [App\Http\Controllers\BancoAdminMovimientosController::class, 'toggleSaldoNegativo'])->whereNumber('id')->name('bancos.admin.cuentas.saldo_negativo');
             });
 
             //finaliza bancos v2.0

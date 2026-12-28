@@ -57,6 +57,38 @@
             </div>
         </div>
 
+        {{-- Control Multi-empresa de Saldo Negativo por Cuenta (SDD-042) --}}
+        <div class="card shadow-sm mb-3">
+            <div class="card-header py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <h6 class="mb-0 fw-bold">
+                        <i class="fa fa-university text-primary me-1"></i>Permiso de Saldo Negativo por Cuenta (Multi-empresa)
+                    </h6>
+                    <small class="text-muted">Activa o desactiva el sobregiro controlado cuenta por cuenta (sincronizado con el filtro de Empresa).</small>
+                </div>
+                <button class="btn btn-xs btn-outline-primary mb-0" type="button" data-bs-toggle="collapse" data-bs-target="#collapseCuentasNegativo">
+                    <i class="fa fa-sliders-h me-1"></i> Mostrar / Ocultar cuentas
+                </button>
+            </div>
+            <div class="collapse show" id="collapseCuentasNegativo">
+                <div class="card-body py-2 px-3">
+                    <div class="table-responsive" style="max-height: 240px; overflow-y: auto;">
+                        <table class="table table-sm table-hover align-middle mb-0" style="font-size: 12px;">
+                            <thead class="table-light" style="position: sticky; top: 0; z-index: 1;">
+                                <tr>
+                                    <th>Empresa</th>
+                                    <th>Cuenta Bancaria</th>
+                                    <th class="text-center" style="width: 110px;">Estado</th>
+                                    <th class="text-center" style="width: 180px;">Permitir Saldo Negativo</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tbodyCuentasSaldoNegativo"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         {{-- Filtros y Tabla --}}
         <div class="card shadow-sm">
             <div class="card-header pb-3">
@@ -464,9 +496,11 @@
                 }
 
                 poblarCuentasPorEmpresa();
+                renderTablaCuentasSaldoNegativo();
 
                 document.getElementById('filtroEmpresa')?.addEventListener('change', () => {
                     poblarCuentasPorEmpresa();
+                    renderTablaCuentasSaldoNegativo();
                     cargarMovimientos();
                 });
                 document.getElementById('filtroCuenta')?.addEventListener('change', cargarMovimientos);
@@ -490,8 +524,83 @@
                     abrirModalImpacto(btn.dataset.id);
                 });
 
+                document.addEventListener('change', async (e) => {
+                    const sw = e.target.closest('.switch-saldo-negativo-cuenta');
+                    if (!sw) return;
+
+                    const cuentaId = parseInt(sw.dataset.id, 10);
+                    const nuevoValor = sw.checked;
+                    sw.disabled = true;
+
+                    try {
+                        const resp = await fetch(`{{ url('/bancos/admin-movimientos/cuentas') }}/${cuentaId}/saldo-negativo`, {
+                            method: 'PATCH',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Accept': 'application/json',
+                                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+                            },
+                            body: JSON.stringify({ permite_saldo_negativo: nuevoValor }),
+                        });
+                        const data = await resp.json();
+                        if (!resp.ok || !data.ok) {
+                            sw.checked = !nuevoValor;
+                            if (window.Swal) Swal.fire('Error', data.message || 'No se pudo actualizar el permiso.', 'error');
+                        } else {
+                            const ref = TODAS_LAS_CUENTAS.find(c => parseInt(c.id, 10) === cuentaId);
+                            if (ref) ref.permite_saldo_negativo = nuevoValor;
+                            if (window.Swal) {
+                                Swal.fire({
+                                    toast: true,
+                                    position: 'top-end',
+                                    icon: 'success',
+                                    title: data.message,
+                                    showConfirmButton: false,
+                                    timer: 2200,
+                                });
+                            }
+                        }
+                    } catch (err) {
+                        sw.checked = !nuevoValor;
+                        if (window.Swal) Swal.fire('Error', 'Error de red al actualizar la cuenta.', 'error');
+                    } finally {
+                        sw.disabled = false;
+                    }
+                });
+
                 cargarMovimientos();
             });
+
+            function renderTablaCuentasSaldoNegativo() {
+                const tbody = document.getElementById('tbodyCuentasSaldoNegativo');
+                if (!tbody) return;
+                const empVal = document.getElementById('filtroEmpresa')?.value || 'all';
+                const filtradas = empVal === 'all'
+                    ? TODAS_LAS_CUENTAS
+                    : TODAS_LAS_CUENTAS.filter(c => String(c.id_empresa) === String(empVal));
+
+                if (!filtradas.length) {
+                    tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">No hay cuentas bancarias para la empresa seleccionada.</td></tr>';
+                    return;
+                }
+
+                tbody.innerHTML = filtradas.map(c => `
+                    <tr>
+                        <td class="fw-semibold">${String(c.empresa || '').replace(/</g, '&lt;')}</td>
+                        <td>${String(c.label || '').replace(/</g, '&lt;')}</td>
+                        <td class="text-center">
+                            ${c.estado === 1 ? '<span class="badge bg-success">Activa</span>' : '<span class="badge bg-secondary">Inactiva</span>'}
+                        </td>
+                        <td class="text-center">
+                            <div class="form-check form-switch d-inline-flex align-items-center justify-content-center mb-0">
+                                <input class="form-check-input switch-saldo-negativo-cuenta" type="checkbox"
+                                    data-id="${c.id}" ${c.permite_saldo_negativo ? 'checked' : ''}
+                                    style="cursor: pointer;">
+                            </div>
+                        </td>
+                    </tr>
+                `).join('');
+            }
         })();
     </script>
 @endpush

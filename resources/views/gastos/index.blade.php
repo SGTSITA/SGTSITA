@@ -1094,6 +1094,8 @@
         class VinculosRenderer {
             init(params) {
                 this.eGui = document.createElement('div');
+                this.eGui.style.padding = '5px 0';
+                this.eGui.style.whiteSpace = 'normal';
                 let vinculos = params.value || [];
                 const tieneUnidad = vinculos.some(v => v.tipo === 'unidad' || v.tipo === 'equipo');
                 if (!tieneUnidad && params.data && (params.data.equipo || params.data.id_equipo)) {
@@ -1114,7 +1116,7 @@
                     if (esContenedor) {
                         return `
                             <div style="line-height: 1.3; margin-bottom: 2px;">
-                                <span style="font-size: 11.5px; font-weight: bold; background-color: rgba(94, 114, 228, 0.12); color: #5e72e4; border: 1px solid rgba(94, 114, 228, 0.35); border-radius: 4px; padding: 2px 6px; display: inline-block;">
+                                <span style="font-size: 11.5px; font-weight: bold; background-color: rgba(94, 114, 228, 0.12); color: #5e72e4; border: 1px solid rgba(94, 114, 228, 0.35); border-radius: 4px; padding: 2px 6px; display: inline-block; white-space: normal; word-break: break-word; max-width: 100%;">
                                     <i class="fa fa-box" style="font-size: 9px; margin-right: 3px;"></i>
                                     <strong>${v.tipo.toUpperCase()}:</strong> ${v.detalle}
                                 </span>
@@ -1124,7 +1126,7 @@
                     if (esUnidad) {
                         return `
                             <div style="line-height: 1.3; margin-bottom: 2px;">
-                                <span style="font-size: 11.5px; font-weight: bold; background-color: rgba(45, 206, 137, 0.12); color: #2dce89; border: 1px solid rgba(45, 206, 137, 0.35); border-radius: 4px; padding: 2px 6px; display: inline-block;">
+                                <span style="font-size: 11.5px; font-weight: bold; background-color: rgba(45, 206, 137, 0.12); color: #2dce89; border: 1px solid rgba(45, 206, 137, 0.35); border-radius: 4px; padding: 2px 6px; display: inline-block; white-space: normal; word-break: break-word; max-width: 100%;">
                                     <i class="fa fa-truck" style="font-size: 9px; margin-right: 3px;"></i>
                                     <strong>UNIDAD:</strong> ${v.detalle}
                                 </span>
@@ -1326,8 +1328,10 @@
             rowData: [],
             rowSelection: 'multiple',
             suppressRowClickSelection: false,
-            rowHeight: 46,
             headerHeight: 38,
+            defaultColDef: {
+                resizable: true,
+            },
             columnDefs: [{
                     headerName: "",
                     checkboxSelection: true,
@@ -1357,7 +1361,61 @@
                     headerName: "Concepto",
                     filter: 'agTextColumnFilter',
                     floatingFilter: true,
-                    flex: 1
+                    flex: 1,
+                    minWidth: 310,
+                    wrapText: true,
+                    autoHeight: true,
+                    cellRenderer: (params) => {
+                        const concepto = params.value || '';
+                        const d = params.data?.desglose_sueldo;
+                        if (!d) {
+                            return `<div style="line-height: 1.35; padding: 6px 0; white-space: normal; word-break: break-word;">${concepto}</div>`;
+                        }
+
+                        let lineaNeteo = '';
+                        let bgPill = 'rgba(15, 81, 50, 0.08)';
+                        let borderPill = 'rgba(15, 81, 50, 0.25)';
+                        let textPill = '#0f5132';
+
+                        if (!d.liquidado) {
+                            bgPill = 'rgba(180, 83, 9, 0.10)';
+                            borderPill = 'rgba(180, 83, 9, 0.30)';
+                            textPill = '#92400e';
+                            lineaNeteo = `Anticipo: ${currencyFormatter(d.anticipo)} | Comp.: ${currencyFormatter(d.comprobado)} | Neto a liq.: <strong>${currencyFormatter(d.neto_banco)}</strong>`;
+                        } else if (d.excedente > 0) {
+                            lineaNeteo = `Neteo Liq.: <strong>${currencyFormatter(d.sueldo)}</strong> Banco + ${currencyFormatter(d.excedente)} Reemb. (Comp. ${currencyFormatter(d.comprobado)})`;
+                        } else if (d.descontado > 0 && d.comprobado > 0) {
+                            lineaNeteo = `Neteo Liq.: <strong>${currencyFormatter(d.neto_banco)}</strong> Banco + ${currencyFormatter(d.descontado)} Anticipo desc. (Comp. ${currencyFormatter(d.comprobado)})`;
+                        } else if (d.descontado > 0) {
+                            lineaNeteo = `Neteo Liq.: <strong>${currencyFormatter(d.neto_banco)}</strong> Banco + ${currencyFormatter(d.descontado)} Anticipo desc.`;
+                        } else if (d.comprobado > 0) {
+                            lineaNeteo = `Neteo Liq.: <strong>${currencyFormatter(d.neto_banco)}</strong> Banco (Comp. ${currencyFormatter(d.comprobado)})`;
+                        } else {
+                            lineaNeteo = `Liquidado: <strong>${currencyFormatter(d.neto_banco)}</strong> Banco`;
+                        }
+
+                        const wrap = document.createElement('div');
+                        wrap.style.cssText = 'line-height: 1.35; padding: 6px 0; white-space: normal;';
+
+                        const titulo = document.createElement('div');
+                        titulo.className = 'fw-semibold';
+                        titulo.style.cssText = 'font-size: 12.5px; word-break: break-word;';
+                        titulo.textContent = concepto;
+                        wrap.appendChild(titulo);
+
+                        const tieneComps = Array.isArray(d.comprobaciones) && d.comprobaciones.length > 0;
+                        const pill = document.createElement('div');
+                        pill.style.cssText = `margin-top: 3px; font-size: 11.5px; color: ${textPill}; background: ${bgPill}; border: 1px solid ${borderPill}; border-radius: 4px; padding: 2px 6px; display: inline-block; white-space: normal; word-break: break-word; cursor: pointer;`;
+                        pill.title = tieneComps ? 'Clic para ver el detalle de comprobaciones y neteo' : 'Clic para ver el desglose de neteo';
+                        pill.innerHTML = `${lineaNeteo}${tieneComps ? ' <i class="fa fa-search-plus ms-1"></i>' : ''}`;
+                        pill.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            mostrarDetalleNeteoSueldo(concepto, d);
+                        });
+                        wrap.appendChild(pill);
+
+                        return wrap;
+                    }
                 },
                 {
                     field: "tipo_gasto",
@@ -1394,7 +1452,9 @@
                 {
                     field: "vinculos",
                     headerName: "Vínculos",
-                    width: 320,
+                    width: 340,
+                    wrapText: true,
+                    autoHeight: true,
                     cellRenderer: VinculosRenderer,
                     filter: 'agTextColumnFilter',
                     floatingFilter: true,
@@ -1471,6 +1531,53 @@
         };
 
         let apiGrid = null;
+
+        function mostrarDetalleNeteoSueldo(concepto, d) {
+            const comps = Array.isArray(d.comprobaciones) ? d.comprobaciones : [];
+            const filasComps = comps.length > 0
+                ? comps.map((c, idx) => `
+                    <tr>
+                        <td class="text-start">${idx + 1}. ${String(c.concepto || '').replace(/</g, '&lt;')}</td>
+                        <td class="text-center text-nowrap">${c.fecha || '-'}</td>
+                        <td class="text-end text-nowrap fw-semibold">${currencyFormatter(c.monto || 0)}</td>
+                    </tr>
+                `).join('')
+                : `<tr><td colspan="3" class="text-center text-muted py-2">Sin gastos comprobados por el operador en este viaje.</td></tr>`;
+
+            const html = `
+                <div class="text-start" style="font-size: 13px;">
+                    <div class="row g-2 mb-3 text-center">
+                        <div class="col-4"><div class="border rounded p-2 bg-light"><div class="text-xs text-muted">Sueldo Bruto</div><div class="fw-bold">${currencyFormatter(d.sueldo)}</div></div></div>
+                        <div class="col-4"><div class="border rounded p-2 bg-light"><div class="text-xs text-muted">Dinero Viaje</div><div class="fw-bold text-primary">${currencyFormatter(d.anticipo)}</div></div></div>
+                        <div class="col-4"><div class="border rounded p-2 bg-light"><div class="text-xs text-muted">Comprobado</div><div class="fw-bold text-success">${currencyFormatter(d.comprobado)}</div></div></div>
+                        <div class="col-4"><div class="border rounded p-2 bg-light"><div class="text-xs text-muted">Desc. Sueldo</div><div class="fw-bold text-dark">${currencyFormatter(d.descontado)}</div></div></div>
+                        <div class="col-4"><div class="border rounded p-2 bg-light"><div class="text-xs text-muted">Excedente</div><div class="fw-bold text-info">${currencyFormatter(d.excedente)}</div></div></div>
+                        <div class="col-4"><div class="border rounded p-2 bg-light"><div class="text-xs text-muted">${d.liquidado ? 'Pagado Banco' : 'Neto a Liquidar'}</div><div class="fw-bold text-success">${currencyFormatter(d.neto_banco)}</div></div></div>
+                    </div>
+                    <div class="fw-bold mb-1" style="font-size: 12px;">Detalle de comprobaciones (${comps.length}):</div>
+                    <div class="table-responsive border rounded" style="max-height: 240px; overflow-y: auto;">
+                        <table class="table table-sm table-bordered mb-0" style="font-size: 12px;">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Concepto</th>
+                                    <th class="text-center">Fecha</th>
+                                    <th class="text-end">Monto</th>
+                                </tr>
+                            </thead>
+                            <tbody>${filasComps}</tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+
+            Swal.fire({
+                title: concepto || 'Desglose de Sueldo y Comprobaciones',
+                html: html,
+                width: 640,
+                confirmButtonText: 'Cerrar',
+                confirmButtonColor: '#5e72e4',
+            });
+        }
 
         function recalcularTotalesCards(api) {
             const gridApi = api || apiGrid;

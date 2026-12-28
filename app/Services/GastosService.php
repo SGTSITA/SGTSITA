@@ -196,13 +196,122 @@ class GastosService
             });
         }
 
-        return $query
+        $gastos = $query
             ->orderBy('fecha_gasto')
             ->orderBy('id')
-            ->get()
-            ->map(fn (Gasto $gasto) => $this->transformarListado($gasto));
+            ->get();
+
+        $desglosesSueldo = $this->obtenerDesglosesSueldoEnLote($gastos);
+
+        return $gastos->map(fn (Gasto $gasto) => $this->transformarListado($gasto, $desglosesSueldo));
     }
-    private function transformarListado(Gasto $gasto): array
+
+    /**
+     * Calcula en lote (sin N+1) el desglose de neteo (Sueldo - Anticipo + Comprobado = Neto Banco)
+     * para las filas de sueldo de operador en /gastos.
+     */
+    private function obtenerDesglosesSueldoEnLote($gastos): array
+    {
+        $asigIds = $gastos
+            ->where('origen_legacy', 'asignacion_sueldo_operador')
+            ->pluck('origen_legacy_id')
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($asigIds)) {
+            return [];
+        }
+
+        $asignaciones = DB::table('asignaciones as a')
+            ->leftJoin('docum_cotizacion as dc', 'dc.id', '=', 'a.id_contenedor')
+            ->whereIn('a.id', $asigIds)
+            ->select(
+                'a.id',
+                'a.id_contenedor',
+                'dc.id_cotizacion',
+                'a.sueldo_viaje',
+                'a.dinero_viaje',
+                'a.estatus_pagado'
+            )
+            ->get()
+            ->keyBy('id');
+
+        $contIds = $asignaciones->pluck('id_contenedor')->filter()->unique()->values()->all();
+        $cotIds = $asignaciones->pluck('id_cotizacion')->filter()->unique()->values()->all();
+
+        $dinerosMap = !empty($contIds)
+            ? DB::table('dinero_contenedor')
+                ->whereIn('id_contenedor', $contIds)
+                ->groupBy('id_contenedor')
+                ->select('id_contenedor', DB::raw('SUM(monto) as total'))
+                ->pluck('total', 'id_contenedor')
+                ->all()
+            : [];
+
+        $viaticosPorCot = !empty($cotIds)
+            ? DB::table('viaticos_operadores')
+                ->whereIn('id_cotizacion', $cotIds)
+                ->whereNull('deleted_at')
+                ->orderBy('id')
+                ->get(['id', 'id_cotizacion', 'descripcion_gasto', 'monto', 'fecha_comprobante', 'created_at'])
+                ->groupBy('id_cotizacion')
+            : collect();
+
+        $liqMap = !empty($contIds)
+            ? DB::table('liquidacion_contenedor')
+                ->whereIn('id_contenedor', $contIds)
+                ->groupBy('id_contenedor')
+                ->select('id_contenedor', DB::raw('SUM(total_pagado) as total_pagado'), DB::raw('COUNT(*) as num_liq'))
+                ->get()
+                ->keyBy('id_contenedor')
+            : collect();
+
+        $resultado = [];
+        foreach ($asignaciones as $asigId => $a) {
+            $sueldo = round((float) ($a->sueldo_viaje ?? 0), 2);
+            $anticipo = round((float) ($dinerosMap[$a->id_contenedor] ?? $a->dinero_viaje ?? 0), 2);
+            if ($anticipo < 0) {
+                $anticipo = 0.0;
+            }
+            $listaViaticos = $viaticosPorCot->get($a->id_cotizacion, collect());
+            $comprobacionesDetalle = $listaViaticos->map(fn ($v) => [
+                'concepto' => trim((string) ($v->descripcion_gasto ?: 'Gasto comprobado')),
+                'monto' => round((float) ($v->monto ?? 0), 2),
+                'fecha' => $v->fecha_comprobante
+                    ? Carbon::parse($v->fecha_comprobante)->format('d/m/Y')
+                    : ($v->created_at ? Carbon::parse($v->created_at)->format('d/m/Y') : '-'),
+            ])->values()->all();
+
+            $comprobado = round((float) $listaViaticos->sum('monto'), 2);
+            $liq = $liqMap->get($a->id_contenedor);
+            $liquidado = ($a->estatus_pagado === 'Pagado') || ($liq && (int) $liq->num_liq > 0);
+
+            $descontado = max(0.0, round($anticipo - $comprobado, 2));
+            $excedente = max(0.0, round($comprobado - $anticipo, 2));
+            $netoCalculado = round($sueldo - $anticipo + $comprobado, 2);
+            $netoBanco = ($liquidado && $liq)
+                ? round((float) $liq->total_pagado, 2)
+                : $netoCalculado;
+
+            $resultado[(int) $asigId] = [
+                'sueldo' => $sueldo,
+                'anticipo' => $anticipo,
+                'comprobado' => $comprobado,
+                'descontado' => $descontado,
+                'excedente' => $excedente,
+                'neto_banco' => $netoBanco,
+                'liquidado' => $liquidado,
+                'comprobaciones' => $comprobacionesDetalle,
+            ];
+        }
+
+        return $resultado;
+    }
+
+    private function transformarListado(Gasto $gasto, array $desglosesSueldo = []): array
     {
         $pagosActivos = $gasto->pagos
             ->where('estatus', '!=', 'cancelado');
@@ -265,6 +374,9 @@ class GastosService
             'origen_modulo' => $gasto->origen_modulo,
             'origen_legacy' => $gasto->origen_legacy,
             'origen_legacy_id' => $gasto->origen_legacy_id,
+            'desglose_sueldo' => ($gasto->origen_legacy === 'asignacion_sueldo_operador' && $gasto->origen_legacy_id)
+                ? ($desglosesSueldo[(int) $gasto->origen_legacy_id] ?? null)
+                : null,
 
             'vinculos' => $this->transformarVinculos($gasto),
 
