@@ -49,6 +49,78 @@
 
     let apiGrid = null;
     let currentPreviewBlobUrl = null;
+    let actualizandoSelectsDinamicos = false;
+
+    function inicializarSelect2Filtros() {
+        if (!window.jQuery || !$.fn || typeof $.fn.select2 !== "function") return;
+        const opts = [
+            { id: "#selClienteComparativo", placeholder: "-- Todos los Clientes --" },
+            { id: "#selProveedorComparativo", placeholder: "-- Todos los Proveedores --" },
+            { id: "#selEstadoCuentaComparativo", placeholder: "-- Todos --" },
+        ];
+        opts.forEach((cfg) => {
+            const $el = $(cfg.id);
+            if ($el.length) {
+                $el.select2({
+                    width: "100%",
+                    placeholder: cfg.placeholder,
+                    allowClear: false,
+                    language: {
+                        noResults: () => "Sin coincidencias",
+                        searching: () => "Buscando...",
+                    },
+                });
+            }
+        });
+    }
+
+    function actualizarSelectsDinamicos(catalogos) {
+        if (!catalogos) return false;
+        let seleccionInvalidada = false;
+        actualizandoSelectsDinamicos = true;
+        try {
+            // 1. Proveedores del rango (y cliente si está marcado)
+            const selProv = document.getElementById("selProveedorComparativo");
+            if (selProv && Array.isArray(catalogos.proveedores)) {
+                const valorActual = String(selProv.value || "");
+                const existeActual = valorActual !== "" && catalogos.proveedores.some((p) => String(p.id) === valorActual);
+                if (valorActual !== "" && !existeActual) seleccionInvalidada = true;
+                let html = '<option value="">-- Todos los Proveedores --</option>';
+                catalogos.proveedores.forEach((p) => {
+                    const nombreEsc = String(p.nombre || "").replace(/</g, "&lt;");
+                    html += `<option value="${p.id}">${nombreEsc}</option>`;
+                });
+                selProv.innerHTML = html;
+                selProv.value = existeActual ? valorActual : "";
+                if (window.jQuery && $(selProv).data("select2")) {
+                    $(selProv).trigger("change.select2");
+                }
+            }
+
+            // 2. Estados de cuenta del rango (y cliente si está marcado)
+            const selEc = document.getElementById("selEstadoCuentaComparativo");
+            if (selEc && Array.isArray(catalogos.estados_cuenta)) {
+                const valorActual = String(selEc.value || "");
+                const existeActual =
+                    valorActual === "sin_estado" ||
+                    (valorActual !== "" && catalogos.estados_cuenta.some((e) => String(e.id) === valorActual));
+                if (valorActual !== "" && !existeActual) seleccionInvalidada = true;
+                let html = '<option value="">-- Todos --</option><option value="sin_estado">Sin Estado de Cuenta</option>';
+                catalogos.estados_cuenta.forEach((e) => {
+                    const numEsc = String(e.numero || "").replace(/</g, "&lt;");
+                    html += `<option value="${e.id}">${numEsc}</option>`;
+                });
+                selEc.innerHTML = html;
+                selEc.value = existeActual ? valorActual : "";
+                if (window.jQuery && $(selEc).data("select2")) {
+                    $(selEc).trigger("change.select2");
+                }
+            }
+        } finally {
+            actualizandoSelectsDinamicos = false;
+        }
+        return seleccionInvalidada;
+    }
 
     function getFiltrosActuales() {
         const daterangeEl = document.getElementById("daterangeComparativo");
@@ -330,6 +402,14 @@
             const payload = await response.json();
             const filas = Array.isArray(payload.data) ? payload.data : [];
 
+            if (payload.catalogos_periodo) {
+                const invalido = actualizarSelectsDinamicos(payload.catalogos_periodo);
+                if (invalido) {
+                    cargarComparativo();
+                    return;
+                }
+            }
+
             apiGrid.setGridOption("rowData", filas);
             if (filas.length === 0) {
                 apiGrid.showNoRowsOverlay();
@@ -430,9 +510,19 @@
         ];
 
         filtrosIds.forEach((id) => {
-            const el = document.getElementById(id);
-            if (el) {
-                el.addEventListener("change", () => cargarComparativo());
+            if (window.jQuery) {
+                $(`#${id}`).on("change", () => {
+                    if (actualizandoSelectsDinamicos) return;
+                    cargarComparativo();
+                });
+            } else {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.addEventListener("change", () => {
+                        if (actualizandoSelectsDinamicos) return;
+                        cargarComparativo();
+                    });
+                }
             }
         });
 
@@ -446,11 +536,19 @@
         const btnLimpiar = document.getElementById("btnLimpiarFiltrosComparativo");
         if (btnLimpiar) {
             btnLimpiar.addEventListener("click", () => {
-                document.getElementById("selClienteComparativo").value = "";
-                document.getElementById("selProveedorComparativo").value = "";
-                document.getElementById("selEstadoCuentaComparativo").value = "";
-                document.getElementById("selTipoOperacionComparativo").value = "todos";
-                document.getElementById("selEstatusPagoComparativo").value = "todos";
+                actualizandoSelectsDinamicos = true;
+                try {
+                    document.getElementById("selClienteComparativo").value = "";
+                    document.getElementById("selProveedorComparativo").value = "";
+                    document.getElementById("selEstadoCuentaComparativo").value = "";
+                    document.getElementById("selTipoOperacionComparativo").value = "todos";
+                    document.getElementById("selEstatusPagoComparativo").value = "todos";
+                    if (window.jQuery) {
+                        $("#selClienteComparativo, #selProveedorComparativo, #selEstadoCuentaComparativo").trigger("change.select2");
+                    }
+                } finally {
+                    actualizandoSelectsDinamicos = false;
+                }
                 if (apiGrid) {
                     apiGrid.setFilterModel(null);
                     apiGrid.deselectAll();
@@ -483,6 +581,7 @@
     }
 
     $(document).ready(function () {
+        inicializarSelect2Filtros();
         inicializarGrid();
         bindEventos();
 

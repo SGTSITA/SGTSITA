@@ -166,6 +166,32 @@
     </div>
 @endsection
 
+@section('select2')
+    <script src="{{ asset('assets/vendor/select2/dist/js/select2.min.js') }}"></script>
+    <style>
+        .select2-container--default .select2-selection--single {
+            height: 31px !important;
+            border: 1px solid #d2d6da !important;
+            border-radius: 0.375rem !important;
+            display: flex !important;
+            align-items: center !important;
+        }
+        .select2-container--default .select2-selection--single .select2-selection__rendered {
+            line-height: 29px !important;
+            font-size: 0.8rem !important;
+            padding-left: 8px !important;
+            padding-right: 26px !important;
+        }
+        .select2-container--default .select2-selection--single .select2-selection__arrow {
+            height: 29px !important;
+        }
+        .select2-dropdown {
+            font-size: 0.82rem !important;
+            z-index: 1060 !important;
+        }
+    </style>
+@endsection
+
 @push('custom-javascript')
     <script src="https://cdn.jsdelivr.net/npm/ag-grid-community/dist/ag-grid-community.min.js"></script>
     <script src="{{ asset('js/sgt/common.js') }}?v={{ filemtime(public_path('js/sgt/common.js')) }}"></script>
