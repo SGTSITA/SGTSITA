@@ -41,6 +41,7 @@ class ReporteriaComparativoController extends Controller
             'data' => $resultado['filas'],
             'resumen' => $resultado['resumen'],
             'periodo' => $resultado['periodo'],
+            'catalogos_periodo' => $resultado['catalogos_periodo'] ?? null,
         ]);
     }
 

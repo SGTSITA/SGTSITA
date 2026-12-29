@@ -57,7 +57,7 @@ class ReporteriaComparativoService
 
         $fechaExpr = 'a.fecha_inicio';
 
-        $query = DB::table('cotizaciones as c')
+        $baseQuery = DB::table('cotizaciones as c')
             ->join('docum_cotizacion as dc', 'c.id', '=', 'dc.id_cotizacion')
             ->join('asignaciones as a', 'dc.id', '=', 'a.id_contenedor')
             ->leftJoin('clients as cl', 'c.id_cliente', '=', 'cl.id')
@@ -79,8 +79,29 @@ class ReporteriaComparativoService
             ->whereRaw("DATE({$fechaExpr}) BETWEEN ? AND ?", [$fechaInicio, $fechaFin]);
 
         if (!empty($filtros['id_cliente'])) {
-            $query->where('c.id_cliente', (int) $filtros['id_cliente']);
+            $baseQuery->where('c.id_cliente', (int) $filtros['id_cliente']);
         }
+
+        // Catálogos dinámicos del rango de fechas (y cliente si está seleccionado)
+        $proveedoresPeriodo = (clone $baseQuery)
+            ->whereNotNull('pr.id')
+            ->distinct()
+            ->orderBy('pr.nombre')
+            ->get(['pr.id', 'pr.nombre'])
+            ->map(fn ($p) => ['id' => (int) $p->id, 'nombre' => (string) $p->nombre])
+            ->values()
+            ->all();
+
+        $estadosCuentaPeriodo = (clone $baseQuery)
+            ->whereNotNull('ec.id')
+            ->distinct()
+            ->orderBy('ec.numero')
+            ->get(['ec.id', 'ec.numero'])
+            ->map(fn ($e) => ['id' => (int) $e->id, 'numero' => (string) $e->numero])
+            ->values()
+            ->all();
+
+        $query = clone $baseQuery;
 
         if (!empty($filtros['id_proveedor'])) {
             $idProvFiltro = (int) $filtros['id_proveedor'];
@@ -332,6 +353,10 @@ class ReporteriaComparativoService
             'periodo' => [
                 'startDate' => $fechaInicio,
                 'endDate' => $fechaFin,
+            ],
+            'catalogos_periodo' => [
+                'proveedores' => $proveedoresPeriodo,
+                'estados_cuenta' => $estadosCuentaPeriodo,
             ],
         ];
     }
