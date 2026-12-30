@@ -155,8 +155,11 @@ class ContabilidadSyncHistoricoCommand extends Command
             // 2. Cotizaciones (Provisión de Viajes CxC)
             $this->syncCotizaciones($empresa->id, $force, $resumen);
 
-            if ((int)$empresa->id === 8) {
-                // En Empresa 8 (Oliva), los bancos se alimentan de la verdad operativa (/bancos/bancosv2)
+            $usaVerdadBancaria = ((int) ($empresa->empresa_propia ?? 0) === 1);
+
+            if ($usaVerdadBancaria) {
+                // En empresas propias (2, 6, 8, 9, 27, etc.), los bancos se alimentan exclusivamente
+                // de la verdad operativa (/bancos/bancosv2) para evitar doble contabilización de cobros/pagos.
                 $this->syncMovimientosBancarios($empresa->id, $force, $resumen);
             } else {
                 // 3. Cobros de Clientes (CxC Recaudado a Bancos)
@@ -179,24 +182,24 @@ class ContabilidadSyncHistoricoCommand extends Command
             // 5. Gastos Devengados
             $this->syncGastosDevengados($empresa->id, $force, $resumen);
 
-            if ((int)$empresa->id !== 8) {
-                // 6. Gastos Pagados (en Oliva ya cubiertos por movimientos bancarios)
+            if (!$usaVerdadBancaria) {
+                // 6. Gastos Pagados (en empresas propias ya cubiertos por movimientos bancarios)
                 $this->syncGastosPagados($empresa->id, $force, $resumen);
             }
 
-            // 7. Préstamos a Operadores
+            // 7. Préstamos a Operadores (solo sin movimiento bancario)
             $this->syncPrestamosOperadores($empresa->id, $force, $resumen);
 
             // 8. Amortizaciones / Pagos de Préstamos
             $this->syncPagosPrestamos($empresa->id, $force, $resumen);
 
             // 9. Anticipos y Retiros a Socios (si no fueron por banco)
-            if ((int)$empresa->id !== 8) {
+            if (!$usaVerdadBancaria) {
                 $this->syncSociosPagos($empresa->id, $force, $resumen);
             }
 
-            // 10. Ajustes Históricos Pre-Bancarios (Amortización CxC y CxP pre-bancos)
-            if ((int)$empresa->id === 8) {
+            // 10. Ajustes Históricos Pre-Bancarios (Amortización CxC y CxP pre-bancos para empresas propias)
+            if ($usaVerdadBancaria) {
                 $this->syncOperacionesHistoricasPreBanco($empresa->id, $force, $resumen);
             }
         }
@@ -734,55 +737,52 @@ class ContabilidadSyncHistoricoCommand extends Command
         }
 
         try {
-            $fechaCorte = '2026-09-30';
+            $fechaCorte = now()->format('Y-m-d');
             $contabilidadService = app(\App\Services\ContabilidadService::class);
             $arbol = $contabilidadService->obtenerArbolSaldos([$idEmpresa], null, $fechaCorte);
             $cxcActual = $contabilidadService->sumarSaldoPorPrefijo($arbol, '1.1.2.1');
             $cxpActual = $contabilidadService->sumarSaldoPorPrefijo($arbol, '2.1.1');
 
-            $usuario = \App\Models\User::where('id_empresa', $idEmpresa)->first();
-            if ($usuario) {
-                auth()->login($usuario);
-            }
-            $cxcService = app(\App\Services\CuentasCobrarService::class);
-
-            // Cotizaciones entregadas hasta el corte de septiembre 2026
-            $cotsCorte = Cotizaciones::where('id_empresa', $idEmpresa)
-                ->where('fecha_entrega', '<=', $fechaCorte)
+            // Saldo operativo pendiente real de CxC (cotizaciones Aprobada/Finalizado principales)
+            $cxcPendiente = round((float) Cotizaciones::where('id_empresa', $idEmpresa)
                 ->whereIn('estatus', ['Aprobada', 'Finalizado'])
                 ->where('jerarquia', 'Principal')
-                ->pluck('id');
+                ->sum('restante'), 2);
 
-            // Saldo pendiente hoy ÚNICAMENTE de cotizaciones entregadas hasta el 30/09/2026 (excluye viajes de octubre)
-            $cxcPendienteHoy = $cotsCorte->isNotEmpty()
-                ? (float) $cxcService->basequery(true)->whereIn('t.id', $cotsCorte)->sum('t.total_restante')
-                : 0.00;
-
-            // Cobros reales de viajes entregados hasta el 30/09/2026 que fueron cobrados DESPUÉS del corte (ej. en octubre)
-            $cobradoPosterior = (float) \App\Models\CobroPagoCotizacion::whereIn('cotizacion_id', $cotsCorte)
-                ->whereHas('cobroPago', function($q) use ($fechaCorte) {
-                    $q->where('tipo', 'cxc')
-                      ->where(function($sq) use ($fechaCorte) {
-                          $sq->where('fechaAplicacion1', '>', $fechaCorte)
-                             ->orWhere('fechaAplicacion2', '>', $fechaCorte);
-                      });
-                })
-                ->sum('monto');
-
-            // Al corte del 30 de septiembre, lo pendiente por cobrar de los viajes concluidos a esa fecha
-            // es exactamente lo recaudado en octubre ($cobradoPosterior = $297,650.00)
-            $cxcPendiente = round($cobradoPosterior > 0 ? $cobradoPosterior : $cxcPendienteHoy, 2);
-
-            $gastosEmpresa = Gasto::where('id_empresa', $idEmpresa)
+            // Saldo operativo pendiente real de Gastos por Pagar (excluyendo anticipos operador legacy)
+            $gastosActivos = DB::table('gastos')
+                ->where('id_empresa', $idEmpresa)
+                ->whereNull('deleted_at')
                 ->where('estatus', '!=', 'cancelado')
-                ->where('fecha_gasto', '<=', $fechaCorte)
+                ->where(function ($q) {
+                    $q->whereNull('origen_legacy')
+                      ->orWhereNotIn('origen_legacy', ['asignacion_anticipo_operador', 'dinero_contenedor_anticipo']);
+                })
+                ->select('id', 'monto_total')
                 ->get();
-            $cxpPendiente = (float) $gastosEmpresa->sum('saldo_pendiente');
+
+            $gastoIds = $gastosActivos->pluck('id');
+            $pagosPorGasto = $gastoIds->isNotEmpty()
+                ? DB::table('gasto_pagos')
+                    ->whereIn('gasto_id', $gastoIds)
+                    ->groupBy('gasto_id')
+                    ->select('gasto_id', DB::raw('SUM(monto) as total_pagado'))
+                    ->pluck('total_pagado', 'gasto_id')
+                : collect();
+
+            $cxpPendiente = 0.00;
+            foreach ($gastosActivos as $g) {
+                $pend = (float) $g->monto_total - (float) ($pagosPorGasto[$g->id] ?? 0.00);
+                if ($pend > 0.009) {
+                    $cxpPendiente += $pend;
+                }
+            }
+            $cxpPendiente = round($cxpPendiente, 2);
 
             $cxcAmortizar = round($cxcActual - $cxcPendiente, 2);
             $cxpAmortizar = round($cxpActual - $cxpPendiente, 2);
 
-            if ($cxcAmortizar <= 0 && $cxpAmortizar <= 0) {
+            if (abs($cxcAmortizar) < 0.01 && abs($cxpAmortizar) < 0.01) {
                 return;
             }
 
@@ -792,7 +792,7 @@ class ContabilidadSyncHistoricoCommand extends Command
             $patrimonioCuenta = $cuentaResolver->resolverCuentaPorRol(CuentaContableResolverService::ROL_CAJA_OPERATIVA, $idEmpresa);
 
             $movimientos = [];
-            if ($cxcAmortizar > 0 && $cxcCuenta) {
+            if ($cxcAmortizar > 0.009 && $cxcCuenta) {
                 $movimientos[] = [
                     'cuenta_contable_id' => $cxcCuenta->id,
                     'debe'               => 0.00,
@@ -800,9 +800,17 @@ class ContabilidadSyncHistoricoCommand extends Command
                     'referencia'         => 'AJUSTE_CXC_PREBANCO',
                     'concepto_detalle'   => 'Cobros históricos fletes pre-bancarios',
                 ];
+            } elseif ($cxcAmortizar < -0.009 && $cxcCuenta) {
+                $movimientos[] = [
+                    'cuenta_contable_id' => $cxcCuenta->id,
+                    'debe'               => abs($cxcAmortizar),
+                    'haber'              => 0.00,
+                    'referencia'         => 'AJUSTE_CXC_PREBANCO',
+                    'concepto_detalle'   => 'Ajuste conciliación CxC histórica pre-bancaria',
+                ];
             }
 
-            if ($cxpAmortizar > 0 && $cxpCuenta) {
+            if ($cxpAmortizar > 0.009 && $cxpCuenta) {
                 $movimientos[] = [
                     'cuenta_contable_id' => $cxpCuenta->id,
                     'debe'               => $cxpAmortizar,
@@ -810,10 +818,18 @@ class ContabilidadSyncHistoricoCommand extends Command
                     'referencia'         => 'AJUSTE_CXP_PREBANCO',
                     'concepto_detalle'   => 'Pagos históricos gastos pre-bancarios',
                 ];
+            } elseif ($cxpAmortizar < -0.009 && $cxpCuenta) {
+                $movimientos[] = [
+                    'cuenta_contable_id' => $cxpCuenta->id,
+                    'debe'               => 0.00,
+                    'haber'              => abs($cxpAmortizar),
+                    'referencia'         => 'AJUSTE_CXP_PREBANCO',
+                    'concepto_detalle'   => 'Ajuste conciliación CxP histórica pre-bancaria',
+                ];
             }
 
             $difPatrimonio = round($cxcAmortizar - $cxpAmortizar, 2);
-            if ($difPatrimonio > 0 && $patrimonioCuenta) {
+            if ($difPatrimonio > 0.009 && $patrimonioCuenta) {
                 $movimientos[] = [
                     'cuenta_contable_id' => $patrimonioCuenta->id,
                     'debe'               => $difPatrimonio,
@@ -821,7 +837,7 @@ class ContabilidadSyncHistoricoCommand extends Command
                     'referencia'         => 'PATRIMONIO_HIST',
                     'concepto_detalle'   => 'Contrapartida operativa neta histórica pre-bancos',
                 ];
-            } elseif ($difPatrimonio < 0 && $patrimonioCuenta) {
+            } elseif ($difPatrimonio < -0.009 && $patrimonioCuenta) {
                 $movimientos[] = [
                     'cuenta_contable_id' => $patrimonioCuenta->id,
                     'debe'               => 0.00,
@@ -831,11 +847,15 @@ class ContabilidadSyncHistoricoCommand extends Command
                 ];
             }
 
+            if (empty($movimientos)) {
+                return;
+            }
+
             $pol = $this->polizaService->crearPoliza([
                 'id_empresa'   => $idEmpresa,
                 'tipo'         => 'diario',
                 'fecha'        => '2025-12-31',
-                'concepto'     => 'Ajuste Histórico de Amortización Operativa Pre-Bancaria (CxC y CxP 2025)',
+                'concepto'     => 'Ajuste Histórico de Amortización Operativa Pre-Bancaria (CxC y CxP)',
                 'origen_tipo'  => 'ajuste_historico_prebanco',
                 'origen_id'    => $idEmpresa,
                 'movimientos'  => $movimientos,
@@ -843,7 +863,7 @@ class ContabilidadSyncHistoricoCommand extends Command
 
             if ($pol) {
                 $resumen['ajustes_hist'] = ($resumen['ajustes_hist'] ?? 0) + 1;
-                $this->line("  ✓ Póliza de ajuste operativo pre-bancario aplicada (CxC amortizada: \${$cxcAmortizar}, CxP amortizada: \${$cxpAmortizar}).");
+                $this->line("  ✓ Póliza de ajuste operativo pre-bancario aplicada (CxC ajuste: \${$cxcAmortizar}, CxP ajuste: \${$cxpAmortizar}).");
             }
         } catch (\Throwable $e) {
             $this->warn("  ✗ Error al generar ajuste operativo pre-bancario: " . $e->getMessage());

@@ -15,10 +15,60 @@ use InvalidArgumentException;
 class PolizaService
 {
     protected CuentaContableResolverService $cuentaResolver;
+    protected array $cacheEquipoUnico = [];
 
     public function __construct(?CuentaContableResolverService $cuentaResolver = null)
     {
         $this->cuentaResolver = $cuentaResolver ?: app(CuentaContableResolverService::class);
+    }
+
+    /**
+     * Limpia la caché en memoria de equipo único por empresa (útil en tests y procesos batch).
+     */
+    public function limpiarCacheEquipoUnico(): void
+    {
+        $this->cacheEquipoUnico = [];
+    }
+
+    /**
+     * Retorna el ID del tractocamión único activo cuando la empresa es propia (empresa_propia = 1),
+     * no está marcada como global multi-unidad (requiere_unidad_gasto = 0) y posee exactamente 1 tracto activo.
+     * En empresas con 2+ tractos (ej. Oliva en producción, SITA) o no propias, retorna null.
+     */
+    public function resolverEquipoUnicoEmpresaPropia(int $idEmpresa): ?int
+    {
+        if (array_key_exists($idEmpresa, $this->cacheEquipoUnico)) {
+            return $this->cacheEquipoUnico[$idEmpresa];
+        }
+
+        $empresa = DB::table('empresas')
+            ->where('id', $idEmpresa)
+            ->select('empresa_propia', 'requiere_unidad_gasto')
+            ->first();
+
+        if (!$empresa || (int) ($empresa->empresa_propia ?? 0) !== 1 || (int) ($empresa->requiere_unidad_gasto ?? 0) === 1) {
+            return $this->cacheEquipoUnico[$idEmpresa] = null;
+        }
+
+        $tractos = DB::table('equipos')
+            ->where('id_empresa', $idEmpresa)
+            ->where('tipo', 'Tractos / Camiones')
+            ->where('activo', 1)
+            ->pluck('id');
+
+        return $this->cacheEquipoUnico[$idEmpresa] = ($tractos->count() === 1) ? (int) $tractos->first() : null;
+    }
+
+    /**
+     * Resuelve el id_equipo efectivo: usa el explícito si viene informado, o el tracto único de la empresa propia.
+     */
+    public function resolverEquipoPorDefecto(?int $idEquipoExplicito, int $idEmpresa): ?int
+    {
+        if ($idEquipoExplicito && $idEquipoExplicito > 0) {
+            return $idEquipoExplicito;
+        }
+
+        return $this->resolverEquipoUnicoEmpresaPropia($idEmpresa);
     }
     /**
      * Crea una póliza contable con validación estricta de partida doble y cuentas afectables.
@@ -102,9 +152,14 @@ class PolizaService
             $numeroFolio = $data['numero'] ?? $this->generarNumeroFolio($idEmpresa, $tipo, $fecha, $esApertura);
 
             // 4. Crear cabecera de póliza
+            $idEquipoPoliza = $this->resolverEquipoPorDefecto(
+                !empty($data['id_equipo']) ? (int) $data['id_equipo'] : null,
+                (int) $idEmpresa
+            );
+
             $poliza = Poliza::create([
                 'id_empresa'   => $idEmpresa,
-                'id_equipo'    => $data['id_equipo'] ?? null,
+                'id_equipo'    => $idEquipoPoliza,
                 'tipo'         => $tipo,
                 'es_apertura'  => $esApertura,
                 'numero'       => $numeroFolio,
@@ -123,7 +178,7 @@ class PolizaService
                 PolizaMovimiento::create([
                     'poliza_id'          => $poliza->id,
                     'cuenta_contable_id' => $mov['cuenta_contable_id'],
-                    'id_equipo'          => $mov['id_equipo'] ?? ($data['id_equipo'] ?? null),
+                    'id_equipo'          => !empty($mov['id_equipo']) ? (int) $mov['id_equipo'] : $idEquipoPoliza,
                     'linea'              => $index + 1,
                     'referencia'         => $mov['referencia'] ?? null,
                     'concepto_detalle'   => $mov['concepto_detalle'] ?? null,
@@ -779,11 +834,12 @@ class PolizaService
                 return null;
             }
 
-            $cpc->loadMissing(['cotizacion.cliente', 'cobroPago']);
+            $cpc->loadMissing(['cotizacion.cliente', 'cotizacion.DocCotizacion.Asignaciones', 'cobroPago']);
             $cotizacion = $cpc->cotizacion;
             $cobroPago = $cpc->cobroPago;
 
             $idEmpresa = $cotizacion?->id_empresa ?? 1;
+            $idEquipoCobro = $cotizacion?->DocCotizacion?->Asignaciones?->id_camion ?: null;
 
             // Eliminar previa si existía
             $polizaPrevia = Poliza::where('origen_tipo', 'cobro_cxc')
@@ -810,7 +866,7 @@ class PolizaService
 
             return $this->crearPoliza([
                 'id_empresa'   => $idEmpresa,
-                'id_equipo'    => null,
+                'id_equipo'    => $idEquipoCobro,
                 'tipo'         => 'ingreso',
                 'es_apertura'  => false,
                 'fecha'        => $fecha,
@@ -1069,8 +1125,13 @@ class PolizaService
             $nombreDestino = $movDestino->cuentaBancaria?->nombre_beneficiario
                 ?? ('Cuenta #' . $movDestino->cuenta_bancaria_id);
 
+            $idEquipoTransf = (is_array($movOrigen->detalles) && !empty($movOrigen->detalles['id_equipo']))
+                ? (int) $movOrigen->detalles['id_equipo']
+                : null;
+
             $poliza = $this->crearPoliza([
                 'id_empresa'  => (int) $idEmpresa,
+                'id_equipo'   => $idEquipoTransf,
                 'tipo'        => 'diario',
                 'fecha'       => $fecha,
                 'concepto'    => "Transferencia bancaria: {$conceptoBase}",
@@ -1135,7 +1196,9 @@ class PolizaService
                     if ($polizaAnterior) {
                         $polizaAnterior->delete();
                     }
+                    $idEquipoAnticipo = \App\Models\Asignaciones::where('id', $mov->referenciaable_id)->value('id_camion');
                     $asiento = $this->resolverAsientoPorEvento('ANTICIPO_OPERADOR', null, $idEmpresa, [
+                        'id_equipo' => $idEquipoAnticipo ?: null,
                         'monto' => $monto,
                         'cuenta_bancaria_id' => $mov->cuenta_bancaria_id,
                         'fecha' => $mov->fecha_movimiento,
@@ -1187,6 +1250,7 @@ class PolizaService
                 }
 
                 $lineasHaber = [];
+                $equiposCobro = [];
                 if ($mov->referenciaable_type === 'App\Models\CobroPago' && $mov->referenciaable_id && $cuentaContraId) {
                     $cobroPago = \App\Models\CobroPago::find($mov->referenciaable_id);
                     $origen = null;
@@ -1207,12 +1271,16 @@ class PolizaService
                     if ($origen) {
                         $cpcQuery->where('origen', $origen);
                     }
-                    $cpcs = $cpcQuery->with(['cotizacion.cliente', 'cotizacion.DocCotizacion'])->get();
+                    $cpcs = $cpcQuery->with(['cotizacion.cliente', 'cotizacion.DocCotizacion.Asignaciones'])->get();
 
                     if ($cpcs->isNotEmpty() && abs($cpcs->sum('monto') - $monto) < 0.05) {
                         foreach ($cpcs as $cpc) {
                             $cot = $cpc->cotizacion;
                             $cont = $cot?->DocCotizacion?->num_contenedor;
+                            $eqViaje = $cot?->DocCotizacion?->Asignaciones?->id_camion ?: null;
+                            if ($eqViaje) {
+                                $equiposCobro[(int) $eqViaje] = (int) $eqViaje;
+                            }
                             if ($cot && !empty($cot->referencia_full)) {
                                 $sec = \App\Models\Cotizaciones::where('referencia_full', $cot->referencia_full)
                                     ->where('id', '!=', $cot->id)
@@ -1232,6 +1300,7 @@ class PolizaService
 
                             $lineasHaber[] = [
                                 'cuenta_contable_id' => $cuentaCxcDestino,
+                                'id_equipo'          => $eqViaje,
                                 'debe'               => 0.00,
                                 'haber'              => round((float)$cpc->monto, 2),
                                 'referencia'         => $cont ?: 'COBRO_CXC',
@@ -1251,15 +1320,38 @@ class PolizaService
                     ];
                 }
 
-                $movimientos = array_merge([
-                    [
-                        'cuenta_contable_id' => $cuentaBancoContableId,
-                        'debe'               => $monto,
-                        'haber'              => 0.00,
-                        'referencia'         => 'DEP_BANCO',
-                        'concepto_detalle'   => $mov->concepto ?? 'Depósito Bancario',
-                    ],
-                ], $lineasHaber);
+                if (count($equiposCobro) > 1) {
+                    $totalesPorEquipo = [];
+                    foreach ($lineasHaber as $lh) {
+                        $eqKey = !empty($lh['id_equipo']) ? (int) $lh['id_equipo'] : 0;
+                        $totalesPorEquipo[$eqKey] = round(($totalesPorEquipo[$eqKey] ?? 0.00) + (float) $lh['haber'], 2);
+                    }
+                    $lineasDebe = [];
+                    foreach ($totalesPorEquipo as $eqKey => $montoEq) {
+                        if ($montoEq <= 0) {
+                            continue;
+                        }
+                        $lineasDebe[] = [
+                            'cuenta_contable_id' => $cuentaBancoContableId,
+                            'id_equipo'          => $eqKey > 0 ? $eqKey : null,
+                            'debe'               => $montoEq,
+                            'haber'              => 0.00,
+                            'referencia'         => 'DEP_BANCO',
+                            'concepto_detalle'   => $mov->concepto ?? 'Depósito Bancario',
+                        ];
+                    }
+                    $movimientos = array_merge($lineasDebe, $lineasHaber);
+                } else {
+                    $movimientos = array_merge([
+                        [
+                            'cuenta_contable_id' => $cuentaBancoContableId,
+                            'debe'               => $monto,
+                            'haber'              => 0.00,
+                            'referencia'         => 'DEP_BANCO',
+                            'concepto_detalle'   => $mov->concepto ?? 'Depósito Bancario',
+                        ],
+                    ], $lineasHaber);
+                }
             } else {
                 if ($mov->referenciaable_type === 'App\Models\SocioPago'
                     || str_contains($conceptoUpper, 'UTILIDADES GABRIEL') || str_contains($conceptoUpper, 'SOCIO')) {
@@ -1309,6 +1401,18 @@ class PolizaService
                             break;
                         }
                     }
+                }
+            }
+
+            if (!$idEquipoMov && !empty($equiposCobro) && count($equiposCobro) === 1) {
+                $idEquipoMov = (int) reset($equiposCobro);
+            }
+
+            if (!$idEquipoMov && $mov->referenciaable_id) {
+                if ($mov->referenciaable_type === \App\Models\Gasto::class) {
+                    $idEquipoMov = \App\Models\Gasto::where('id', $mov->referenciaable_id)->value('id_equipo') ?: null;
+                } elseif ($mov->referenciaable_type === \App\Models\Asignaciones::class) {
+                    $idEquipoMov = \App\Models\Asignaciones::where('id', $mov->referenciaable_id)->value('id_camion') ?: null;
                 }
             }
 
@@ -1371,7 +1475,11 @@ class PolizaService
                 throw new InvalidArgumentException('El pago de liquidación no permite conciliar sueldo, anticipo y gastos excedentes.');
             }
 
+            $camionesLiq = $asignaciones->pluck('id_camion')->filter()->unique()->values();
+            $idEquipoLiq = ($camionesLiq->count() === 1) ? (int) $camionesLiq->first() : null;
+
             $asiento = $this->resolverAsientoPorEvento('LIQUIDACION_OPERADOR', null, $idEmpresa, [
+                'id_equipo' => $idEquipoLiq,
                 'monto' => $montoBanco,
                 'monto_banco' => $montoBanco,
                 'monto_sueldo' => $montoSueldo,

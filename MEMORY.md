@@ -2,6 +2,11 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Cuadre Contable Empresas Propias + Vinculación de Unidades (`contabilidad:vincular-unidades`):**
+  - En `GastosService` (`pagar()` y `pagarConMovimientoExistente()`): eliminada la doble póliza `origen_tipo = 'gasto'` cuando `BancosService::registrarMovimiento()` ya generó la póliza `banco_movimiento` (`poliza_id`).
+  - En `PolizaService`: agregados `resolverEquipoUnicoEmpresaPropia()` (con caché) y `resolverEquipoPorDefecto()` aplicados en `crearPoliza()` para asignar automáticamente el tracto único en empresas `empresa_propia = 1` sin `requiere_unidad_gasto = 1`, respetando estrictamente `id_equipo` por viaje/asignación (incluso dividiendo `DEP_BANCO` por unidad en cobros multi-unidad) en empresas multi-unidad como Oliva (prod) y SITA.
+  - Creados `ContabilidadUnidadSyncService` y comando `php artisan contabilidad:vincular-unidades` (`--empresa=`, `--dry-run`, `--corregir-ajenos`) en `DB::transaction()`.
+  - Generalizado `ContabilidadSyncHistoricoCommand` para que todas las empresas propias (`2, 6, 8, 9, 27`, dejando `GC = 7` pendiente para después) usen `/bancos/bancosv2` (`banco_movimiento`) como única verdad bancaria + ajuste pre-bancario dinámico; validado cuadre 1:1 Sin Unidad vs Con Unidad y Contabilidad vs Operativo, y `tests/Unit/ContabilidadVinculacionUnidadesTest.php` (`OK: 3 tests, 10 assertions`).
 - **Spec 042 (Permiso de Saldo Negativo Configurable por Cuenta Bancaria — Multi-empresa Admin):**
   - Migración aditiva `2026_12_27_201000_add_permite_saldo_negativo_to_bancos_table.php` (`bancos.permite_saldo_negativo`, default `0`); agregado a `Bancos::$fillable`/`$casts`.
   - Único punto de verdad en `BancosService::validarsaldoparacargo()` (devuelve `saldodisponible => true`, `permite_negativo => true` cuando `permite_saldo_negativo = 1`, respetado también en la simulación de gastos múltiples de `PlaneacionService`).
