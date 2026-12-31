@@ -106,11 +106,17 @@
                                     ${{ number_format($cuenta->saldo_inicial, 2) }}
                                 </span> --}}
 
-                                @if ($cuenta->banco_1 == 1)
-                                    <span class="badge bg-success"><i class="fa fa-star me-1"></i>Banco 1 (Base 1)</span>
-                                @else
-                                    <span class="badge bg-secondary">Banco 2 (Base 2)</span>
-                                @endif
+                                <div class="d-flex flex-column align-items-end gap-1">
+                                    @if ($cuenta->banco_1 == 1)
+                                        <span class="badge bg-success"><i class="fa fa-star me-1"></i>Banco 1 (Base 1)</span>
+                                    @endif
+                                    @if ($cuenta->cuenta_global == 1)
+                                        <span class="badge bg-primary"><i class="fa fa-globe me-1"></i>Cuenta Global (Base 2)</span>
+                                    @endif
+                                    @if ($cuenta->banco_1 != 1 && $cuenta->cuenta_global != 1)
+                                        <span class="badge bg-secondary">Cuenta Secundaria</span>
+                                    @endif
+                                </div>
                             </div>
                         </div>
 
@@ -158,7 +164,8 @@
                                         data-clabe="{{ $cuenta->clabe }}"
                                         data-beneficiario="{{ $cuenta->nombre_beneficiario }}"
                                         data-saldo_inicial ="{{ $cuenta->inicial_saldo }}"
-                                        data-banco_1="{{ $cuenta->banco_1 ? 1 : 0 }}">
+                                        data-banco_1="{{ $cuenta->banco_1 ? 1 : 0 }}"
+                                        data-cuenta_global="{{ $cuenta->cuenta_global ? 1 : 0 }}">
                                         <i class="fa fa-pen"></i>
                                     </button>
 
@@ -266,14 +273,25 @@
                                     id="saldo_inicial" class="form-control" required>
                             </div>
 
-                            <!-- Tipo de Banco (Banco 1 / Banco 2) -->
+                            <!-- Tipo de Banco (Banco 1 / Secundaria) -->
                             <div class="col-md-12">
                                 <label class="form-label">Tipo de Banco (Reportes CXC / CXP) *</label>
                                 <select name="banco_1" id="banco_1" class="form-select" required>
                                     <option value="1">Banco 1 (Base 1 / Oficial)</option>
-                                    <option value="0">Banco 2 (Base 2 / Secundaria)</option>
+                                    <option value="0">Cuenta Secundaria</option>
                                 </select>
-                                <small class="text-muted d-block mt-1">Al seleccionar "Banco 1", esta cuenta se establecerá como la cuenta oficial de la empresa para reportes.</small>
+                                <small class="text-muted d-block mt-1">Al seleccionar "Banco 1", esta cuenta se establecerá como la cuenta oficial (Base 1) de la empresa para reportes.</small>
+                            </div>
+
+                            <!-- Cuenta Global (Base 2 en reportes) -->
+                            <div class="col-md-12">
+                                <div class="form-check form-switch mt-1">
+                                    <input class="form-check-input" type="checkbox" id="cuenta_global" name="cuenta_global" value="1">
+                                    <label class="form-check-label fw-semibold" for="cuenta_global">
+                                        Cuenta Global (Base 2 en reportes CXC)
+                                    </label>
+                                </div>
+                                <small class="text-muted d-block">Al activarla, se marca <code>cuenta_global = 1</code> en BD para mostrarla en la sección Base 2 del reporte y se desactiva en las demás cuentas de la empresa.</small>
                             </div>
 
                         </div>
@@ -308,6 +326,7 @@
             formCuenta.reset();
             document.getElementById('cuenta_id').value = '';
             formCuenta.banco_1.value = '0';
+            document.getElementById('cuenta_global').checked = false;
 
             document.getElementById('cuentaModalTitle').innerHTML =
                 '<i class="fa fa-credit-card me-2"></i> Nueva cuenta bancaria';
@@ -329,6 +348,7 @@
             formCuenta.saldo_inicial.value = btn.dataset.saldo_inicial
             formCuenta.clabe.value = btn.dataset.clabe ?? '';
             formCuenta.banco_1.value = btn.dataset.banco_1 ?? '0';
+            document.getElementById('cuenta_global').checked = (btn.dataset.cuenta_global === '1');
 
             modalCuenta.show();
         }

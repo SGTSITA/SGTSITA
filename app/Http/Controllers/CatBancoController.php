@@ -98,6 +98,8 @@ class CatBancoController extends Controller
             'clabe' => 'nullable|string|max:18',
             'beneficiario' => 'required|string|max:255',
             'saldo_inicial' => 'required|numeric',
+            'banco_1' => 'nullable',
+            'cuenta_global' => 'nullable',
         ]);
 
         try {

@@ -92,6 +92,15 @@ class StoreGastoRequest extends FormRequest
                     if ($tieneCamion) {
                         $tieneUnidad = true;
                     }
+                } elseif (!$tieneUnidad && $this->filled('cotizacion_id')) {
+                    $tieneCamion = \App\Models\Asignaciones::whereIn('id_contenedor', function ($q) {
+                        $q->select('id')
+                            ->from('docum_cotizacion')
+                            ->where('id_cotizacion', $this->cotizacion_id);
+                    })->whereNotNull('id_camion')->exists();
+                    if ($tieneCamion) {
+                        $tieneUnidad = true;
+                    }
                 }
 
                 if (!$tieneUnidad) {

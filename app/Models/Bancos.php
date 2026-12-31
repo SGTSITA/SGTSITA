@@ -28,12 +28,14 @@ class Bancos extends Model
         'estado', // Nuevo campo agregado para activar/desactivar
         'permite_saldo_negativo',
         'banco_1',
+        'cuenta_global',
         'cat_banco_id', //para el nuevo banco
         'inicial_saldo' //para bancos nuevo no mesclar el anterior
     ];
 
     protected $casts = [
         'permite_saldo_negativo' => 'boolean',
+        'cuenta_global' => 'boolean',
     ];
 
     protected static function boot()
