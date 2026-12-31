@@ -743,9 +743,14 @@ class BancosService
 
         return DB::transaction(function () use ($data, $idEmpresa) {
             $banco1Val = (int) ($data['banco_1'] ?? (!empty($data['principal']) ? 1 : 0));
+            $cuentaGlobalVal = filter_var($data['cuenta_global'] ?? false, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
 
             if ($banco1Val === 1) {
                 Bancos::where('id_empresa', $idEmpresa)->update(['banco_1' => 0]);
+            }
+
+            if ($cuentaGlobalVal === 1) {
+                Bancos::where('id_empresa', $idEmpresa)->update(['cuenta_global' => 0]);
             }
 
             $catBanco = CatBanco::find($data['banco_id']);
@@ -762,6 +767,7 @@ class BancosService
                 'id_empresa' => $idEmpresa,
                 'estado' => 1,
                 'banco_1' => $banco1Val,
+                'cuenta_global' => $cuentaGlobalVal,
                 'cat_banco_id' => $data['banco_id'],
             ]);
         });
@@ -776,11 +782,18 @@ class BancosService
 
         return DB::transaction(function () use ($id, $data, $idEmpresa) {
             $banco1Val = (int) ($data['banco_1'] ?? (!empty($data['principal']) ? 1 : 0));
+            $cuentaGlobalVal = filter_var($data['cuenta_global'] ?? false, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
 
             if ($banco1Val === 1) {
                 Bancos::where('id_empresa', $idEmpresa)
                     ->where('id', '!=', $id)
                     ->update(['banco_1' => 0]);
+            }
+
+            if ($cuentaGlobalVal === 1) {
+                Bancos::where('id_empresa', $idEmpresa)
+                    ->where('id', '!=', $id)
+                    ->update(['cuenta_global' => 0]);
             }
 
             $catBanco = CatBanco::find($data['banco_id']);
@@ -797,6 +810,7 @@ class BancosService
                 'tipo' => $data['tipo_cuenta'],
                 'estado' => 1,
                 'banco_1' => $banco1Val,
+                'cuenta_global' => $cuentaGlobalVal,
                 'cat_banco_id' => $data['banco_id'],
             ]);
 

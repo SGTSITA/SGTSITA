@@ -2,6 +2,13 @@
 Memoria viva del proyecto entre sesiones (máximo ~100 líneas).
 
 ## Estado actual
+- **Fix `bancos.cuenta_global` en `/bancos/cat-bancos/cuentas/{banco}` (`index-cuentas.blade.php` + `BancosService`):**
+  - Agregado `cuenta_global` a `Bancos::$fillable`/`$casts`, `StoreCuentaBancariaRequest` y `CatBancoController::update_cuentas()`; en `BancosService::storeCuentaBancaria()` y `updateCuentaBancaria()` ahora persiste `cuenta_global` (`1`/`0`) garantizando unicidad por empresa dentro de `DB::transaction()`.
+  - En `resources/views/bancos/index-cuentas.blade.php`: corregido badge de card (diferenciando `Banco 1 (Base 1)`, `Cuenta Global (Base 2)` y `Cuenta Secundaria`) y agregado switch `Cuenta Global (Base 2 en reportes CXC)` en el modal de alta/edición de cuentas.
+- **Fix Gastos Viaje en `/cotizaciones/edit/` + Etiqueta `contenedor - id_equipo` en Desglose de Sueldos (`/gastos`):**
+  - En `GastosService::listar()` (rama `tipo_gasto === 'operador'`): eliminado `where('origen_legacy', '!=', 'asignacion_sueldo_operador')` que en SQL excluía filas con `origen_legacy IS NULL` (todos los gastos nuevos del modal unificado), moviendo `'asignacion_sueldo_operador'` dentro de `whereNull('origen_legacy')->orWhereNotIn(...)`.
+  - En `GastosService::resolverVinculosEImputaciones()` (bloque `cotizacion_id`): ahora también infiere `$selectedEquipoId = $asignacion->id_camion` y agrega vínculo `unidad` junto a `cotizacion`, `contenedor`, `asignacion` y `operador`; y en `StoreGastoRequest` se valida `cotizacion_id` para inferir unidad en empresas con `requiere_unidad_gasto = 1`. Validado con `tests/Unit/GastoViajeCotizacionEditTest.php` (`OK: 1 test, 10 assertions`).
+  - En `GastosService::obtenerDesglosesSueldoEnLote()` y `resources/views/gastos/index.blade.php` (`mostrarDetalleNeteoSueldo`): agregados `num_contenedor` y `equipo_label` (`equipos.id_equipo`) en el modal de desglose de sueldos de operador (`<num_contenedor> - <id_equipo>`).
 - **Cuadre Contable Empresas Propias + Vinculación de Unidades (`contabilidad:vincular-unidades`):**
   - En `GastosService` (`pagar()` y `pagarConMovimientoExistente()`): eliminada la doble póliza `origen_tipo = 'gasto'` cuando `BancosService::registrarMovimiento()` ya generó la póliza `banco_movimiento` (`poliza_id`).
   - En `PolizaService`: agregados `resolverEquipoUnicoEmpresaPropia()` (con caché) y `resolverEquipoPorDefecto()` aplicados en `crearPoliza()` para asignar automáticamente el tracto único en empresas `empresa_propia = 1` sin `requiere_unidad_gasto = 1`, respetando estrictamente `id_equipo` por viaje/asignación (incluso dividiendo `DEP_BANCO` por unidad en cobros multi-unidad) en empresas multi-unidad como Oliva (prod) y SITA.

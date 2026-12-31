@@ -154,10 +154,10 @@ class GastosService
                 });
             } elseif ($filters['tipo_gasto'] === 'operador') {
                 $query->whereIn('tipo_gasto', ['operador', 'viaje'])
-                      ->where('origen_legacy', '!=', 'asignacion_sueldo_operador')
                       ->whereDoesntHave('categoria', fn ($cq) => $cq->where('categoria', 'Sueldos de Operadores'))
                       ->where(function ($sq) {
                           $sq->whereNull('origen_legacy')->orWhereNotIn('origen_legacy', [
+                              'asignacion_sueldo_operador',
                               'asignacion_anticipo_operador',
                               'dinero_contenedor_anticipo',
                           ]);
@@ -227,11 +227,15 @@ class GastosService
 
         $asignaciones = DB::table('asignaciones as a')
             ->leftJoin('docum_cotizacion as dc', 'dc.id', '=', 'a.id_contenedor')
+            ->leftJoin('equipos as eq', 'eq.id', '=', 'a.id_camion')
             ->whereIn('a.id', $asigIds)
             ->select(
                 'a.id',
                 'a.id_contenedor',
                 'dc.id_cotizacion',
+                'dc.num_contenedor',
+                'eq.id_equipo as equipo_label',
+                'eq.placas as equipo_placas',
                 'a.sueldo_viaje',
                 'a.dinero_viaje',
                 'a.estatus_pagado'
@@ -296,7 +300,12 @@ class GastosService
                 ? round((float) $liq->total_pagado, 2)
                 : $netoCalculado;
 
+            $numContenedor = trim((string) ($a->num_contenedor ?? ''));
+            $equipoLabel = trim((string) ($a->equipo_label ?: ($a->equipo_placas ?? '')));
+
             $resultado[(int) $asigId] = [
+                'num_contenedor' => $numContenedor !== '' ? $numContenedor : null,
+                'equipo_label' => $equipoLabel !== '' ? $equipoLabel : null,
                 'sueldo' => $sueldo,
                 'anticipo' => $anticipo,
                 'comprobado' => $comprobado,
@@ -1403,6 +1412,8 @@ class GastosService
             default      => 'periodo',
         };
 
+        $equipoDesdeCotizacion = null;
+
         // 0. Cotizacion directa
         if (!empty($input['cotizacion_id'])) {
             $cotizacion = Cotizaciones::find($input['cotizacion_id']);
@@ -1431,6 +1442,16 @@ class GastosService
                             'vinculable_id' => $asignacion->id,
                             'observaciones' => 'Vinculo a viaje/asignación unificado.',
                         ];
+
+                        if (!empty($asignacion->id_camion)) {
+                            $equipoDesdeCotizacion = (int) $asignacion->id_camion;
+                            $vinculos[] = [
+                                'tipo_vinculo' => 'unidad',
+                                'vinculable_type' => Equipo::class,
+                                'vinculable_id' => $equipoDesdeCotizacion,
+                                'observaciones' => 'Vinculo a unidad de la asignación.',
+                            ];
+                        }
 
                         if (($input['tipo_gasto'] ?? '') === 'operador' || ($input['tipo_gasto'] ?? '') === 'viaje') {
                             if ($asignacion->id_operador) {
@@ -1649,7 +1670,11 @@ class GastosService
             ];
         }
 
-        $selectedEquipoId = $input['id_equipo'] ?? ($input['equipo_id'] ?? (is_array($input['unidades'] ?? null) && count($input['unidades']) === 1 ? $input['unidades'][0] : null));
+        $selectedEquipoId = $input['id_equipo']
+            ?? ($input['equipo_id']
+                ?? (is_array($input['unidades'] ?? null) && count($input['unidades']) === 1
+                    ? $input['unidades'][0]
+                    : $equipoDesdeCotizacion));
 
         return compact('vinculos', 'imputaciones', 'programaciones', 'selectedEquipoId');
     }

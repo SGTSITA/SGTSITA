@@ -403,7 +403,7 @@ class ContabilidadUnidadSyncService
                 return $camionPorAsignacion[(int) $mov->referenciaable_id] ?? null;
             }
             if ($mov->referenciaable_type === Liquidaciones::class && $mov->referenciaable_id) {
-                $contIds = DB::table('liquidaciones_viajes')
+                $contIds = DB::table('liquidacion_contenedor')
                     ->where('id_liquidacion', $mov->referenciaable_id)
                     ->pluck('id_contenedor');
                 $camiones = $contIds->isNotEmpty()

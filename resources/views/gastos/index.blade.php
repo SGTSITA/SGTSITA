@@ -1534,11 +1534,21 @@
 
         function mostrarDetalleNeteoSueldo(concepto, d) {
             const comps = Array.isArray(d.comprobaciones) ? d.comprobaciones : [];
+            const escapeHtml = (val) => String(val ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const partesViaje = [d.num_contenedor, d.equipo_label].filter(v => v && String(v).trim() !== '');
+            const etiquetaViajeHtml = partesViaje.length > 0
+                ? `<div class="mb-3 text-center">
+                        <span class="badge bg-light text-dark border px-3 py-2 fw-semibold" style="font-size: 12.5px; letter-spacing: 0.2px;">
+                            <i class="fa fa-truck me-1 text-primary"></i>${escapeHtml(partesViaje.join(' - '))}
+                        </span>
+                   </div>`
+                : '';
+
             const filasComps = comps.length > 0
                 ? comps.map((c, idx) => `
                     <tr>
-                        <td class="text-start">${idx + 1}. ${String(c.concepto || '').replace(/</g, '&lt;')}</td>
-                        <td class="text-center text-nowrap">${c.fecha || '-'}</td>
+                        <td class="text-start">${idx + 1}. ${escapeHtml(c.concepto || '')}</td>
+                        <td class="text-center text-nowrap">${escapeHtml(c.fecha || '-')}</td>
                         <td class="text-end text-nowrap fw-semibold">${currencyFormatter(c.monto || 0)}</td>
                     </tr>
                 `).join('')
@@ -1546,6 +1556,7 @@
 
             const html = `
                 <div class="text-start" style="font-size: 13px;">
+                    ${etiquetaViajeHtml}
                     <div class="row g-2 mb-3 text-center">
                         <div class="col-4"><div class="border rounded p-2 bg-light"><div class="text-xs text-muted">Sueldo Bruto</div><div class="fw-bold">${currencyFormatter(d.sueldo)}</div></div></div>
                         <div class="col-4"><div class="border rounded p-2 bg-light"><div class="text-xs text-muted">Dinero Viaje</div><div class="fw-bold text-primary">${currencyFormatter(d.anticipo)}</div></div></div>

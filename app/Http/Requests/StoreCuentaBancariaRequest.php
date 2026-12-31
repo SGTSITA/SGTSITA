@@ -22,6 +22,7 @@ class StoreCuentaBancariaRequest extends FormRequest
             'beneficiario' => ['required', 'string', 'max:255'],
             'saldo_inicial' => ['required', 'numeric'],
             'banco_1' => ['nullable'],
+            'cuenta_global' => ['nullable'],
             'principal' => ['nullable'],
         ];
     }
