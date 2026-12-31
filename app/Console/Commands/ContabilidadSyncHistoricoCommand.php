@@ -43,7 +43,7 @@ class ContabilidadSyncHistoricoCommand extends Command
      */
     protected $description = 'Sincroniza y genera pólizas contables históricas de bancos, cotizaciones aprobadas, gastos y préstamos';
 
-    public const EMPRESAS_PERMITIDAS = [7, 8, 6, 9, 27, 2]; // GC, H10-OLIVA, H6-ELPE, H11-YOJO, H20-TERA, H7-YOALPE
+    public const EMPRESAS_PERMITIDAS = [7, 8, 6, 9, 27, 2, 29]; // GC, H10-OLIVA, H6-ELPE, H11-YOJO, H20-TERA, H7-YOALPE, FORJA
 
     public function __construct(
         protected PolizaService $polizaService,
@@ -749,14 +749,19 @@ class ContabilidadSyncHistoricoCommand extends Command
                 ->where('jerarquia', 'Principal')
                 ->sum('restante'), 2);
 
-            // Saldo operativo pendiente real de Gastos por Pagar (excluyendo anticipos operador legacy)
+            // Saldo operativo pendiente real de Gastos por Pagar de Proveedores (2.1.1),
+            // excluyendo sueldos de operador (que viven en 2.1.9.1.001 Acreedores) y anticipos legacy
             $gastosActivos = DB::table('gastos')
                 ->where('id_empresa', $idEmpresa)
                 ->whereNull('deleted_at')
                 ->where('estatus', '!=', 'cancelado')
                 ->where(function ($q) {
                     $q->whereNull('origen_legacy')
-                      ->orWhereNotIn('origen_legacy', ['asignacion_anticipo_operador', 'dinero_contenedor_anticipo']);
+                      ->orWhereNotIn('origen_legacy', [
+                          'asignacion_sueldo_operador',
+                          'asignacion_anticipo_operador',
+                          'dinero_contenedor_anticipo',
+                      ]);
                 })
                 ->select('id', 'monto_total')
                 ->get();

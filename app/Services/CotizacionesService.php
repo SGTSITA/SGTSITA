@@ -427,6 +427,9 @@ class CotizacionesService
     public function contabilizarProvisionViaje(Cotizaciones $cotizacion): ?\App\Models\Poliza
     {
         return DB::transaction(function () use ($cotizacion) {
+            // Bloqueo pesimista sobre la cotización para evitar pólizas duplicadas por doble clic / concurrencia
+            Cotizaciones::where('id', $cotizacion->id)->lockForUpdate()->first();
+
             // Regla de Negocio para viajes Full:
             // La cotización Secundaria comparte tracto y viaja en conjunto; la deuda y facturación
             // comercial se centraliza en la cotización Principal. La secundaria no se provisiona para evitar doble ingreso y saldo falso en CxC.
