@@ -26,7 +26,10 @@ class ContabilidadUnidadSyncService
     public function vincularUnidadesEmpresa(
         int $idEmpresa,
         bool $dryRun = false,
-        bool $corregirEquiposAjenos = false
+        bool $corregirEquiposAjenos = false,
+        ?int $unidadDefaultId = null,
+        ?string $hastaFecha = null,
+        bool $incluirDetalle = false
     ): array {
         $empresa = DB::table('empresas')
             ->where('id', $idEmpresa)
@@ -69,10 +72,11 @@ class ContabilidadUnidadSyncService
             'gastos_sin_unidad_restantes' => 0,
             'polizas_sin_unidad_restantes'=> 0,
             'detalle_sin_unidad'          => [],
+            'polizas_pendientes_lista'    => [],
             'dry_run'                     => $dryRun,
         ];
 
-        $ejecutar = function () use ($idEmpresa, $esUnidadUnica, $tractosActivos, $dryRun, $corregirEquiposAjenos, &$resumen) {
+        $ejecutar = function () use ($idEmpresa, $esUnidadUnica, $tractosActivos, $dryRun, $corregirEquiposAjenos, $unidadDefaultId, $hastaFecha, $incluirDetalle, &$resumen) {
             if ($esUnidadUnica) {
                 $this->procesarUnidadUnica(
                     $idEmpresa,
@@ -82,7 +86,7 @@ class ContabilidadUnidadSyncService
                     $resumen
                 );
             } else {
-                $this->procesarMultiUnidadTrazable($idEmpresa, $dryRun, $resumen);
+                $this->procesarMultiUnidadTrazable($idEmpresa, $dryRun, $unidadDefaultId, $hastaFecha, $resumen);
             }
 
             // Conteo final de registros aún sin unidad
@@ -106,6 +110,19 @@ class ContabilidadUnidadSyncService
             $resumen['detalle_sin_unidad'] = $sinUnidadPorOrigen
                 ->mapWithKeys(fn ($r) => [($r->origen_tipo ?? '(null)') => (int) $r->total])
                 ->toArray();
+
+            if ($incluirDetalle && $resumen['polizas_sin_unidad_restantes'] > 0) {
+                $resumen['polizas_pendientes_lista'] = DB::table('polizas')
+                    ->where('id_empresa', $idEmpresa)
+                    ->where('estatus', 'aplicada')
+                    ->where(fn ($q) => $q->whereNull('id_equipo')->orWhere('id_equipo', 0))
+                    ->orderBy('fecha')
+                    ->orderBy('id')
+                    ->limit(100)
+                    ->get(['id', 'fecha', 'origen_tipo', 'origen_id', 'total_debe', 'concepto'])
+                    ->map(fn ($p) => (array) $p)
+                    ->toArray();
+            }
         };
 
         if ($dryRun) {
@@ -215,8 +232,24 @@ class ContabilidadUnidadSyncService
         }
     }
 
-    protected function procesarMultiUnidadTrazable(int $idEmpresa, bool $dryRun, array &$resumen): void
-    {
+    protected function procesarMultiUnidadTrazable(
+        int $idEmpresa,
+        bool $dryRun,
+        ?int $unidadDefaultId,
+        ?string $hastaFecha,
+        array &$resumen
+    ): void {
+        // Validar que unidadDefaultId pertenezca a la empresa si se especificó
+        if ($unidadDefaultId) {
+            $valida = DB::table('equipos')
+                ->where('id', $unidadDefaultId)
+                ->where('id_empresa', $idEmpresa)
+                ->exists();
+            if (!$valida) {
+                $unidadDefaultId = null;
+            }
+        }
+
         // Mapa cotizacion_id -> id_camion (desde docum_cotizacion + asignaciones)
         $camionPorCotizacion = DB::table('asignaciones as a')
             ->join('docum_cotizacion as dc', 'dc.id', '=', 'a.id_contenedor')
@@ -238,13 +271,28 @@ class ContabilidadUnidadSyncService
             ->map(fn ($v) => (int) $v)
             ->toArray();
 
-        // 1. Vincular gastos trazables por vínculo a asignación o cotización (vía gasto_vinculos)
+        // Mapa operador_id -> id_camion cuando el operador solo ha manejado 1 tracto en la empresa
+        $camionUnicoPorOperador = DB::table('asignaciones as a')
+            ->join('docum_cotizacion as dc', 'dc.id', '=', 'a.id_contenedor')
+            ->join('cotizaciones as c', 'c.id', '=', 'dc.id_cotizacion')
+            ->where('c.id_empresa', $idEmpresa)
+            ->whereNotNull('a.id_operador')
+            ->whereNotNull('a.id_camion')
+            ->where('a.id_camion', '>', 0)
+            ->select('a.id_operador', DB::raw('COUNT(DISTINCT a.id_camion) as cnt'), DB::raw('MAX(a.id_camion) as camion_id'))
+            ->groupBy('a.id_operador')
+            ->having('cnt', '=', 1)
+            ->pluck('camion_id', 'id_operador')
+            ->map(fn ($v) => (int) $v)
+            ->toArray();
+
+        // 1. Vincular gastos trazables por vínculo a asignación/cotización, o por corte histórico (--unidad-default + --hasta)
         $gastosSinEq = DB::table('gastos')
             ->where('id_empresa', $idEmpresa)
             ->whereNull('deleted_at')
             ->where('estatus', '!=', 'cancelado')
             ->where(fn ($q) => $q->whereNull('id_equipo')->orWhere('id_equipo', 0))
-            ->select('id')
+            ->select('id', 'fecha_gasto')
             ->get();
 
         $gastoVinculos = $gastosSinEq->isNotEmpty()
@@ -270,6 +318,9 @@ class ContabilidadUnidadSyncService
                     }
                 }
             }
+            if (!$eqId && $unidadDefaultId && $hastaFecha && !empty($g->fecha_gasto) && substr((string) $g->fecha_gasto, 0, 10) <= $hastaFecha) {
+                $eqId = $unidadDefaultId;
+            }
             if ($eqId) {
                 $resumen['gastos_actualizados']++;
                 $equipoPorGastoActualizado[$g->id] = $eqId;
@@ -288,12 +339,30 @@ class ContabilidadUnidadSyncService
             ->map(fn ($v) => (int) $v)
             ->toArray() + $equipoPorGastoActualizado;
 
-        // 2. Vincular pólizas sin id_equipo trazables por origen_tipo + origen_id
+        // Mapa movimiento_bancario_id -> id_equipo vía gasto_pagos (para pagos múltiples de gastos)
+        $gastoIdsConEquipo = array_keys($equipoPorGasto);
+        $equipoPorMovBancoGastoPago = [];
+        if (!empty($gastoIdsConEquipo)) {
+            $pagosMov = DB::table('gasto_pagos')
+                ->whereIn('gasto_id', $gastoIdsConEquipo)
+                ->whereNotNull('movimiento_bancario_id')
+                ->select('movimiento_bancario_id', 'gasto_id')
+                ->get()
+                ->groupBy('movimiento_bancario_id');
+            foreach ($pagosMov as $movId => $items) {
+                $eqs = $items->map(fn ($it) => $equipoPorGasto[(int) $it->gasto_id] ?? null)->filter()->unique()->values();
+                if ($eqs->count() === 1) {
+                    $equipoPorMovBancoGastoPago[(int) $movId] = (int) $eqs->first();
+                }
+            }
+        }
+
+        // 2. Vincular pólizas sin id_equipo trazables por origen_tipo + origen_id o corte histórico
         $polizasSinEq = DB::table('polizas')
             ->where('id_empresa', $idEmpresa)
             ->where('estatus', 'aplicada')
             ->where(fn ($q) => $q->whereNull('id_equipo')->orWhere('id_equipo', 0))
-            ->select('id', 'origen_tipo', 'origen_id')
+            ->select('id', 'fecha', 'origen_tipo', 'origen_id')
             ->get();
 
         foreach ($polizasSinEq as $pol) {
@@ -302,8 +371,14 @@ class ContabilidadUnidadSyncService
                 $pol->origen_id ? (int) $pol->origen_id : null,
                 $camionPorCotizacion,
                 $camionPorAsignacion,
-                $equipoPorGasto
+                $equipoPorGasto,
+                $camionUnicoPorOperador,
+                $equipoPorMovBancoGastoPago
             );
+
+            if (!$eqId && $unidadDefaultId && $hastaFecha && !empty($pol->fecha) && substr((string) $pol->fecha, 0, 10) <= $hastaFecha) {
+                $eqId = $unidadDefaultId;
+            }
 
             if ($eqId) {
                 $resumen['polizas_actualizadas']++;
@@ -351,7 +426,9 @@ class ContabilidadUnidadSyncService
         ?int $origenId,
         array $camionPorCotizacion,
         array $camionPorAsignacion,
-        array $equipoPorGasto
+        array $equipoPorGasto,
+        array $camionUnicoPorOperador = [],
+        array $equipoPorMovBancoGastoPago = []
     ): ?int {
         if (!$origenTipo || !$origenId) {
             return null;
@@ -381,7 +458,23 @@ class ContabilidadUnidadSyncService
             return $gastoId ? ($equipoPorGasto[(int) $gastoId] ?? null) : null;
         }
 
+        if ($origenTipo === 'prestamo_operador') {
+            $opId = DB::table('prestamos')->where('id', $origenId)->value('id_operador');
+            return $opId ? ($camionUnicoPorOperador[(int) $opId] ?? null) : null;
+        }
+
+        if ($origenTipo === 'pago_prestamo_operador') {
+            $opId = DB::table('pagos_prestamos as pp')
+                ->join('prestamos as pr', 'pr.id', '=', 'pp.id_prestamo')
+                ->where('pp.id', $origenId)
+                ->value('pr.id_operador');
+            return $opId ? ($camionUnicoPorOperador[(int) $opId] ?? null) : null;
+        }
+
         if ($origenTipo === 'banco_movimiento') {
+            if (isset($equipoPorMovBancoGastoPago[$origenId])) {
+                return $equipoPorMovBancoGastoPago[$origenId];
+            }
             $mov = CatBancoCuentasMovimientos::find($origenId);
             if (!$mov) {
                 return null;
@@ -401,6 +494,10 @@ class ContabilidadUnidadSyncService
             }
             if ($mov->referenciaable_type === Asignaciones::class && $mov->referenciaable_id) {
                 return $camionPorAsignacion[(int) $mov->referenciaable_id] ?? null;
+            }
+            if ($mov->referenciaable_type === \App\Models\Prestamo::class && $mov->referenciaable_id) {
+                $opId = DB::table('prestamos')->where('id', $mov->referenciaable_id)->value('id_operador');
+                return $opId ? ($camionUnicoPorOperador[(int) $opId] ?? null) : null;
             }
             if ($mov->referenciaable_type === Liquidaciones::class && $mov->referenciaable_id) {
                 $contIds = DB::table('liquidacion_contenedor')
