@@ -49,13 +49,14 @@ class BancosService
                         . ($cuenta->nombre_beneficiario ?? ''),
                 'saldo_anterior' => $resultado['saldoAnterior'],
                 'saldo_actual'   => $resultado['saldoActual'],
+                'permite_saldo_negativo' => (bool) ($cuenta->permite_saldo_negativo ?? false),
             ];
         });
 
 
         if ($validarSaldo) {
             $cuentas = $cuentas->filter(function ($cuenta) {
-                return $cuenta['saldo_actual'] > 0;
+                return $cuenta['saldo_actual'] > 0 || !empty($cuenta['permite_saldo_negativo']);
             })->values();
         }
         //   dd($cuentas);
