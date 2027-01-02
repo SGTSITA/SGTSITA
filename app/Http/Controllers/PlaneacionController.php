@@ -48,7 +48,7 @@ class PlaneacionController extends Controller
 
         $equipos = Equipo::where('id_empresa', '=', $idEmpresa)->get();
         $operadores = Operador::where('id_empresa', '=', $idEmpresa)->get();
-        $bancos = $this->bancosService->getCuentasOption($idEmpresa, $fecha, $fecha, true);
+        $bancos = $this->bancosService->getCuentasOption($idEmpresa, $fecha, $fecha, false);
 
         return view('planeacion.planeacion-step', compact('equipos', 'operadores', 'proveedores', 'bancos'));
     }
@@ -326,7 +326,7 @@ class PlaneacionController extends Controller
 
         $equipos = Equipo::where('id_empresa', '=', $idEmpresa)->get();
         $operadores = Operador::where('id_empresa', '=', $idEmpresa)->get();
-        $bancos = $this->bancosService->getCuentasOption($idEmpresa, $fecha, $fecha, true);
+        $bancos = $this->bancosService->getCuentasOption($idEmpresa, $fecha, $fecha, false);
 
         $asignacion = $cotizacion->DocCotizacion?->Asignaciones;
         $dineroViaje = null;
